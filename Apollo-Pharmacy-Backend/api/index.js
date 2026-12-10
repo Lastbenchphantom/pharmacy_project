@@ -1115,7 +1115,7 @@ app.get('/api/medicines', async (req, res, next) => {
 				WHERE ${whereSql}
 				ORDER BY
 					CASE
-						WHEN "barcode" = ${search} THEN -1,
+						WHEN "barcode" = ${search} THEN -1
 						WHEN "brandName" ILIKE ${`${escapeIlikePattern(search)}%`} ESCAPE '\\' THEN 0
 						WHEN "brandName" ILIKE ${searchPattern} ESCAPE '\\' THEN 1
 						WHEN "genericName" ILIKE ${searchPattern} ESCAPE '\\' THEN 2
