@@ -200,6 +200,7 @@ export const createSale = (token, payload) => request('/admin/sales', {
 export const getSales = (token, params = {}) => request(withQuery('/admin/sales', params), { token })
 export const getSale = (token, saleId) => request(`/admin/sales/${encodeURIComponent(saleId)}`, { token })
 export const getCustomers = (token, params = {}) => request(withQuery('/admin/customers', params), { token })
+export const getSalesReport = (token, params = {}) => request(withQuery('/admin/reports/sales', params), { token })
 
 export const getSuppliers = (token, params = {}) => request(withQuery('/admin/suppliers', params), { token })
 export const createSupplier = (token, payload) => request('/admin/suppliers', { method: 'POST', token, body: JSON.stringify(payload) })

@@ -2980,6 +2980,64 @@ app.post('/api/admin/purchase-orders/:id/receive', requireAdmin, requirePurchasi
 	}
 });
 
+
+const parseReportDate = (value) => {
+	if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+	const date = new Date(`${value}T00:00:00.000Z`);
+	return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value ? null : date;
+};
+
+app.get('/api/admin/reports/sales', requireAdmin, requireSalesSchema, async (req, res, next) => {
+	const today = new Date();
+	const defaultTo = today.toISOString().slice(0, 10);
+	const defaultFromDate = new Date(today);
+	defaultFromDate.setUTCDate(defaultFromDate.getUTCDate() - 29);
+	const defaultFrom = defaultFromDate.toISOString().slice(0, 10);
+	const fromText = typeof req.query.from === 'string' ? req.query.from : defaultFrom;
+	const toText = typeof req.query.to === 'string' ? req.query.to : defaultTo;
+	const fromDate = parseReportDate(fromText);
+	const toDate = parseReportDate(toText);
+	if (!fromDate || !toDate || fromDate > toDate) return res.status(400).json({ error: 'Choose a valid report date range.' });
+	const endExclusive = new Date(toDate);
+	endExclusive.setUTCDate(endExclusive.getUTCDate() + 1);
+	try {
+		const [summaryRows, dailyRows, paymentRows, productRows] = await Promise.all([
+			prisma.$queryRaw(Prisma.sql`
+				SELECT COUNT(*)::int AS "salesCount",
+					COALESCE(SUM("total"), 0)::double precision AS "revenue",
+					COALESCE(AVG("total"), 0)::double precision AS "averageSale",
+					COALESCE(SUM("discount"), 0)::double precision AS "discounts",
+					COALESCE(SUM("tax"), 0)::double precision AS "tax"
+				FROM "Sale" WHERE "status" = 'COMPLETED' AND "createdAt" >= ${fromDate} AND "createdAt" < ${endExclusive}
+			`),
+			prisma.$queryRaw(Prisma.sql`
+				SELECT TO_CHAR(DATE_TRUNC('day', "createdAt"), 'YYYY-MM-DD') AS "date",
+					COUNT(*)::int AS "salesCount", COALESCE(SUM("total"), 0)::double precision AS "revenue"
+				FROM "Sale" WHERE "status" = 'COMPLETED' AND "createdAt" >= ${fromDate} AND "createdAt" < ${endExclusive}
+				GROUP BY DATE_TRUNC('day', "createdAt") ORDER BY DATE_TRUNC('day', "createdAt") ASC
+			`),
+			prisma.$queryRaw(Prisma.sql`
+				SELECT "paymentMethod", COUNT(*)::int AS "salesCount",
+					COALESCE(SUM("total"), 0)::double precision AS "revenue"
+				FROM "Sale" WHERE "status" = 'COMPLETED' AND "createdAt" >= ${fromDate} AND "createdAt" < ${endExclusive}
+				GROUP BY "paymentMethod" ORDER BY "revenue" DESC
+			`),
+			prisma.$queryRaw(Prisma.sql`
+				SELECT i."medicineId", i."medicineName", SUM(i."quantity")::int AS "quantitySold",
+					COALESCE(SUM(i."lineTotal"), 0)::double precision AS "revenue"
+				FROM "SaleItem" i JOIN "Sale" s ON s."id" = i."saleId"
+				WHERE s."status" = 'COMPLETED' AND s."createdAt" >= ${fromDate} AND s."createdAt" < ${endExclusive}
+				GROUP BY i."medicineId", i."medicineName" ORDER BY "quantitySold" DESC, "revenue" DESC LIMIT 10
+			`)
+		]);
+		res.json(serializeDatabaseValue({
+			range: { from: fromText, to: toText },
+			summary: summaryRows[0] || { salesCount: 0, revenue: 0, averageSale: 0, discounts: 0, tax: 0 },
+			daily: dailyRows, payments: paymentRows, topMedicines: productRows,
+		}));
+	} catch (error) { next(error); }
+});
+
 const escapeCsvCell = (value) => {
 	const text = value == null ? '' : String(value);
 	if (/[",\n\r]/.test(text)) return `"${text.replace(/"/g, '""')}"`;

@@ -8,6 +8,7 @@ import StockHistoryPage from './components/StockHistoryPage'
 import ReceiptListPage from './components/ReceiptListPage'
 import SalesPage from './components/SalesPage'
 import PurchasingPage from './components/PurchasingPage'
+import ReportsPage from './components/ReportsPage'
 import { getMedicines } from './api'
 
 const services = [
@@ -170,6 +171,7 @@ export default function App() {
   if (window.location.pathname === '/admin/receipts') return <ReceiptListPage />
   if (window.location.pathname === '/admin/sales') return <SalesPage />
   if (window.location.pathname === '/admin/purchasing') return <PurchasingPage />
+  if (window.location.pathname === '/admin/reports') return <ReportsPage />
   if (window.location.pathname === '/medicines') return <MedicinePage />
   return <PublicApp />
 }
