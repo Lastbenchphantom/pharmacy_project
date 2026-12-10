@@ -28,6 +28,7 @@ model Medicine {
 	batches            StockBatch[]
 	stockTransactions  StockTransaction[]
 	receiptItems       StockReceiptItem[]
+	saleItems          SaleItem[]
 
 	@@index([brandName])
 	@@index([genericName])
@@ -35,8 +36,6 @@ model Medicine {
 	@@index([strength])
 	@@index([dosageForm])
 	@@index([availableQty])
-	saleItems SaleItem[]
-
 	@@index([isActive])
 }
 
