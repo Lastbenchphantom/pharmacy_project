@@ -4,6 +4,7 @@ import { DOSAGE_FORMS } from '../constants/dosageForms'
 
 const emptyForm = {
   brandName: '',
+  barcode: '',
   genericName: '',
   manufacturer: '',
   strength: '',
@@ -36,6 +37,7 @@ export default function MedicineFormModal({ token, medicine, onClose, onSaved })
         setForm({
           ...emptyForm,
           brandName: medicine.brandName || '',
+          barcode: medicine.barcode || '',
           genericName: medicine.genericName || '',
           manufacturer: medicine.manufacturer || '',
           strength: medicine.strength || '',
@@ -94,6 +96,7 @@ export default function MedicineFormModal({ token, medicine, onClose, onSaved })
 
     const payload = {
       brandName: form.brandName.trim(),
+      barcode: form.barcode.trim() || null,
       genericName: form.genericName.trim(),
       manufacturer: form.manufacturer.trim(),
       strength: form.strength.trim(),
@@ -167,6 +170,10 @@ export default function MedicineFormModal({ token, medicine, onClose, onSaved })
           <label className="text-xs font-bold text-[#607487] sm:col-span-2">
             Medicine / brand name *
             <input className={fieldClass} value={form.brandName} onChange={(e) => updateField('brandName', e.target.value)} required />
+          </label>
+          <label className="text-xs font-bold text-[#607487] sm:col-span-2">
+            Barcode / scan code
+            <input className={fieldClass} value={form.barcode} onChange={(e) => updateField('barcode', e.target.value)} placeholder="Scan or type barcode" />
           </label>
           <label className="text-xs font-bold text-[#607487]">
             Generic name
