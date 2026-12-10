@@ -35,8 +35,9 @@ model Medicine {
 	@@index([strength])
 	@@index([dosageForm])
 	@@index([availableQty])
-	@@index([isActive])
 	saleItems SaleItem[]
+
+	@@index([isActive])
 }
 
 model Appointment {
