@@ -75,27 +75,32 @@ const ensureInventoryRedesignColumns = async () => {
 		// One information_schema round-trip instead of five LIMIT 0 probes (~3s saved on remote DB).
 		try {
 			const cols = await prisma.$queryRawUnsafe(`
-				SELECT table_name, column_name
+				SELECT table_name, column_name, is_nullable
 				FROM information_schema.columns
 				WHERE table_schema = 'public'
 					AND (
 						(table_name = 'Medicine' AND column_name IN ('dosageForm', 'isActive', 'description'))
 						OR (table_name = 'StockBatch' AND column_name IN ('purchasePrice', 'sellingPrice'))
 						OR (table_name = 'StockReceipt' AND column_name IN ('supplierName', 'total'))
-						OR (table_name = 'StockReceiptItem' AND column_name = 'manufacturer')
+						OR (table_name = 'StockReceiptItem' AND column_name IN ('manufacturer', 'medicineName'))
 						OR (table_name = 'StockTransaction' AND column_name = 'batchId')
 					)
 			`);
 			const key = (table, column) => `${table}.${column}`;
 			const present = new Set((cols || []).map((row) => key(row.table_name, row.column_name)));
+			const medicineNameNullable = (cols || []).some((row) => (
+				row.table_name === 'StockReceiptItem'
+				&& row.column_name === 'medicineName'
+				&& row.is_nullable === 'YES'
+			));
 			const required = [
 				'Medicine.dosageForm', 'Medicine.isActive', 'Medicine.description',
 				'StockBatch.purchasePrice', 'StockBatch.sellingPrice',
 				'StockReceipt.supplierName', 'StockReceipt.total',
-				'StockReceiptItem.manufacturer',
+				'StockReceiptItem.manufacturer', 'StockReceiptItem.medicineName',
 				'StockTransaction.batchId',
 			];
-			if (required.every((name) => present.has(name))) return;
+			if (required.every((name) => present.has(name)) && medicineNameNullable) return;
 		} catch {
 			// Fall through to additive DDL.
 		}
