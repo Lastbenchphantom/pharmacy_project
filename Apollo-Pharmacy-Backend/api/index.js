@@ -2902,7 +2902,10 @@ app.post('/api/admin/purchase-orders/:id/receive', requireAdmin, requirePurchasi
 		if (typeof item?.purchaseOrderItemId !== 'string' || !item.purchaseOrderItemId || seen.has(item.purchaseOrderItemId)) return res.status(400).json({ error: 'Each received line must be unique.' });
 		seen.add(item.purchaseOrderItemId);
 		if (!Number.isInteger(Number(item.quantity)) || Number(item.quantity) <= 0) return res.status(400).json({ error: 'Received quantities must be positive whole numbers.' });
-		if (!parseExpiryDate(item.expiryDate)) return res.status(400).json({ error: 'A valid expiry date is required for every received batch.' });
+		const expiry = parseExpiryDate(item.expiryDate);
+		const today = new Date();
+		today.setUTCHours(0, 0, 0, 0);
+		if (!expiry || expiry < today) return res.status(400).json({ error: 'Each received batch must have a valid expiry date that is not in the past.' });
 	}
 	try {
 		await prisma.$transaction(async (tx) => {
