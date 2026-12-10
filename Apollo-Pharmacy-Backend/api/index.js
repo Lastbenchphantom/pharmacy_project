@@ -2524,6 +2524,13 @@ app.post('/api/admin/sales', requireAdmin, requireSalesSchema, async (req, res, 
 					RETURNING "id"
 				`);
 				customerId = customers[0]?.id || null;
+			} else if (customerName || customerEmail) {
+				const customers = await tx.$queryRaw(Prisma.sql`
+					INSERT INTO "Customer" ("id", "name", "phone", "email", "createdAt", "updatedAt")
+					VALUES (${crypto.randomUUID()}, ${customerName || 'Customer'}, NULL, ${customerEmail || null}, NOW(), NOW())
+					RETURNING "id"
+				`);
+				customerId = customers[0]?.id || null;
 			}
 			const prepared = [];
 			for (const [medicineId, quantity] of quantities) {
@@ -2537,6 +2544,7 @@ app.post('/api/admin/sales', requireAdmin, requireSalesSchema, async (req, res, 
 				const unitPrice = Number(medicine.piece_price ?? 0);
 				if (!Number.isFinite(unitPrice) || unitPrice <= 0) throw Object.assign(new Error(`Set a valid selling price for ${medicine.brandName} before selling it.`), { statusCode: 400 });
 				await seedLegacyStockBatchIfNeeded(tx, medicineId);
+				await recomputeMedicineQty(tx, medicineId);
 				prepared.push({ medicine, medicineId, quantity, unitPrice });
 			}
 			const totals = calculateSaleTotals(prepared, discount, tax);
