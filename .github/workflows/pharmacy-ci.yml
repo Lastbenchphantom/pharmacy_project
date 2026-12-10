@@ -1,0 +1,61 @@
+name: Pharmacy CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "Apollo-Pharmacy/**"
+      - "Apollo-Pharmacy-Backend/**"
+      - ".github/workflows/pharmacy-ci.yml"
+  push:
+    branches: [main]
+    paths:
+      - "Apollo-Pharmacy/**"
+      - "Apollo-Pharmacy-Backend/**"
+      - ".github/workflows/pharmacy-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pharmacy-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend validation and unit tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Apollo-Pharmacy-Backend
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/pharmacy_test
+      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/pharmacy_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Apollo-Pharmacy-Backend/package-lock.json
+      - run: npm ci
+      - run: npm run prisma:validate
+      - run: npm run test:unit
+      - run: npm run test:ocr
+
+  frontend:
+    name: Frontend lint and production build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Apollo-Pharmacy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Apollo-Pharmacy/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
