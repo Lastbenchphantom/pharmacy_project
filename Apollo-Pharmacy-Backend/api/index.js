@@ -113,6 +113,7 @@ const ensureInventoryRedesignColumns = async () => {
 		await prisma.$executeRawUnsafe(`ALTER TABLE "StockReceipt" ADD COLUMN IF NOT EXISTS "tax" DOUBLE PRECISION`).catch(() => {});
 		await prisma.$executeRawUnsafe(`ALTER TABLE "StockReceipt" ADD COLUMN IF NOT EXISTS "total" DOUBLE PRECISION`).catch(() => {});
 		await prisma.$executeRawUnsafe(`ALTER TABLE "StockReceiptItem" ADD COLUMN IF NOT EXISTS "manufacturer" TEXT`).catch(() => {});
+		await prisma.$executeRawUnsafe(`ALTER TABLE "StockReceiptItem" ALTER COLUMN "medicineName" DROP NOT NULL`).catch(() => {});
 		// Why the OCR asked a human to look at a line, kept alongside the line so
 		// the reason survives the upload and is shown on the review screen.
 		await prisma.$executeRawUnsafe(`ALTER TABLE "StockReceiptItem" ADD COLUMN IF NOT EXISTS "needsReview" BOOLEAN NOT NULL DEFAULT false`).catch(() => {});
@@ -165,7 +166,7 @@ const ensureStockSchema = async () => {
 				CREATE TABLE IF NOT EXISTS "StockReceiptItem" (
 					"id" TEXT NOT NULL,
 					"receiptId" TEXT NOT NULL,
-					"medicineName" TEXT NOT NULL,
+					"medicineName" TEXT,
 					"brandName" TEXT,
 					"genericName" TEXT,
 					"strength" TEXT,
@@ -544,14 +545,25 @@ const parseExpiryDate = (value) => {
 	const trimmed = value.trim();
 	if (!trimmed || /^n\/?a$/i.test(trimmed) || /^unknown$/i.test(trimmed)) return null;
 
+	const isValidCalendarDate = (year, month, day) => {
+		if (!Number.isInteger(year) || year < 1900 || year > 2200
+			|| !Number.isInteger(month) || month < 1 || month > 12
+			|| !Number.isInteger(day) || day < 1 || day > 31) return false;
+		const check = new Date(Date.UTC(year, month - 1, day));
+		return check.getUTCFullYear() === year && check.getUTCMonth() === month - 1 && check.getUTCDate() === day;
+	};
 	const isoDay = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$/);
 	if (isoDay) {
-		const date = new Date(Date.UTC(Number(isoDay[1]), Number(isoDay[2]) - 1, Number(isoDay[3]), 12, 0, 0));
-		return Number.isNaN(date.getTime()) ? null : date;
+		const [year, month, day] = isoDay.slice(1).map(Number);
+		return isValidCalendarDate(year, month, day) ? new Date(Date.UTC(year, month - 1, day, 12, 0, 0)) : null;
 	}
 
 	const isoMonth = trimmed.match(/^(\d{4})-(\d{1,2})$/);
-	if (isoMonth) return endOfMonthUtc(Number(isoMonth[1]), Number(isoMonth[2]));
+	if (isoMonth) {
+		const year = Number(isoMonth[1]);
+		const month = Number(isoMonth[2]);
+		return isValidCalendarDate(year, month, 1) ? endOfMonthUtc(year, month) : null;
+	}
 
 	const slash = trimmed.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/);
 	if (slash) {
@@ -566,17 +578,23 @@ const parseExpiryDate = (value) => {
 			[day, month] = [month, day];
 		}
 		// else keep DD/MM preference
-		const date = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
-		return Number.isNaN(date.getTime()) ? null : date;
+		if (!isValidCalendarDate(year, month, day)) return null;
+		return new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
 	}
 
 	const monthYearNum = trimmed.match(/^(\d{1,2})[\/\-. ](\d{4})$/);
-	if (monthYearNum) return endOfMonthUtc(Number(monthYearNum[2]), Number(monthYearNum[1]));
+	if (monthYearNum) {
+		const year = Number(monthYearNum[2]);
+		const month = Number(monthYearNum[1]);
+		if (year < 1900 || year > 2200 || month < 1 || month > 12) return null;
+		return endOfMonthUtc(year, month);
+	}
 
 	const namedMonth = trimmed.match(/^([A-Za-z]{3,9})\.?\s+(\d{4})$/);
 	if (namedMonth) {
 		const month = monthNameToNumber[namedMonth[1].toLowerCase()];
-		if (month) return endOfMonthUtc(Number(namedMonth[2]), month);
+		const year = Number(namedMonth[2]);
+		if (month && year >= 1900 && year <= 2200) return endOfMonthUtc(year, month);
 	}
 
 	const namedDay = trimmed.match(/^(\d{1,2})\s+([A-Za-z]{3,9})\.?\s+(\d{4})$/);
@@ -1339,12 +1357,7 @@ app.post('/api/stock/receipt/confirm', requireAdmin, requireStockSchema, async (
 		if (!Number.isInteger(quantity) || quantity <= 0 || quantity > 1000000) {
 			return res.status(400).json({ error: 'Each confirmed item needs a positive quantity' });
 		}
-		const createNew = item.createNew === true;
-		if (!createNew && (typeof item.medicineId !== 'string' || !item.medicineId)) {
-			return res.status(400).json({
-				error: 'Select an existing medicine or choose Create new medicine for each item',
-			});
-		}
+
 	}
 
 	try {
@@ -1384,6 +1397,12 @@ app.post('/api/stock/receipt/confirm', requireAdmin, requireStockSchema, async (
 				const unitPrice = unitPriceRaw === null || unitPriceRaw === undefined || unitPriceRaw === ''
 					? null
 					: Number(unitPriceRaw);
+				const createNew = reviewItem.createNew === true;
+				const selectedMedicineId = [reviewItem.medicineId, reviewItem.matchedMedicineId, receiptItem.matchedMedicineId]
+					.find((value) => typeof value === 'string' && value.trim())?.trim() || null;
+				if (!createNew && !selectedMedicineId) {
+					validationErrors.push(`Select an existing medicine or choose Create new medicine for "${productName || 'item'}"`);
+				}
 
 				if (!productName) validationErrors.push('Product name is required for every item');
 				if (!dosageForm) validationErrors.push(`Type/category is required for "${productName || 'item'}"`);
@@ -1408,7 +1427,8 @@ app.post('/api/stock/receipt/confirm', requireAdmin, requireStockSchema, async (
 					strength: typeof reviewItem.strength === 'string' ? reviewItem.strength.trim() : (receiptItem.strength || ''),
 					batchNumber: normalizeBatchNumber(reviewItem.batchNumber ?? receiptItem.batchNumber),
 					expiryDate: parsedExpiry,
-					createNew: reviewItem.createNew === true,
+					createNew,
+					medicineId: selectedMedicineId,
 					totalPrice: reviewItem.totalPrice != null && Number.isFinite(Number(reviewItem.totalPrice))
 						? Number(reviewItem.totalPrice)
 						: (unitPrice != null ? Number((quantity * unitPrice).toFixed(2)) : null),
@@ -1435,7 +1455,7 @@ app.post('/api/stock/receipt/confirm', requireAdmin, requireStockSchema, async (
 					manufacturer, strength, batchNumber, expiryDate, createNew, totalPrice,
 				} = preparedItem;
 
-				let medicineId = createNew ? null : reviewItem.medicineId;
+				let medicineId = createNew ? null : preparedItem.medicineId;
 				if (createNew) {
 					medicineId = crypto.randomUUID();
 					const sellingPrice = unitPrice != null ? unitPrice : 0;
@@ -1453,6 +1473,7 @@ app.post('/api/stock/receipt/confirm', requireAdmin, requireStockSchema, async (
 						SELECT "id", "availableQty", "isActive" FROM "Medicine" WHERE "id" = ${medicineId} FOR UPDATE
 					`);
 					if (medicines.length === 0) throw Object.assign(new Error('One selected medicine no longer exists'), { statusCode: 400 });
+					if (medicines[0].isActive === false) throw Object.assign(new Error('One selected medicine is inactive and cannot receive stock'), { statusCode: 400 });
 				}
 
 				await seedLegacyStockBatchIfNeeded(tx, medicineId);
@@ -1562,7 +1583,7 @@ app.post('/api/stock/receipt/confirm', requireAdmin, requireStockSchema, async (
 		}
 		res.json({ status: 'CONFIRMED', updated: result.updated, skipped: result.skipped, expiringItemCount: result.expiringItemCount });
 	} catch (error) {
-		if (error.statusCode === 400 || error.code === 'EXPIRY_REQUIRED' || error.message === 'One selected medicine no longer exists' || error.message === 'Receipt item does not belong to this receipt' || error.message === 'Stock quantity is too large' || error.message?.startsWith('Expiry date') || error.message?.includes('required')) {
+		if (error.statusCode === 400 || error.code === 'EXPIRY_REQUIRED' || error.message === 'One selected medicine no longer exists' || error.message === 'One selected medicine is inactive and cannot receive stock' || error.message === 'Receipt item does not belong to this receipt' || error.message === 'Stock quantity is too large' || error.message?.startsWith('Expiry date') || error.message?.includes('required')) {
 			return res.status(400).json({ error: error.message, code: error.code || 'CONFIRMATION_VALIDATION_FAILED' });
 		}
 		next(error);

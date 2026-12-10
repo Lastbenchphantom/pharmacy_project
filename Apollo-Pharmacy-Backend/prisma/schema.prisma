@@ -84,7 +84,7 @@ model StockReceipt {
 model StockReceiptItem {
 	id             String   @id @default(cuid())
 	receiptId      String
-	medicineName   String
+	medicineName   String?
 	brandName      String?
 	genericName    String?
 	strength       String?

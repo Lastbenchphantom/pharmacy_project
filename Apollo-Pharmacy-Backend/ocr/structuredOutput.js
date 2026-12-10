@@ -84,7 +84,12 @@ const normalizeExpiry = (raw, reasons) => {
 	} else {
 		[day, month, year] = [a, b, c];
 	}
-	if (month < 1 || month > 12 || day < 1 || day > 31) {
+	if (!year || year < 1900 || year > 2200 || month < 1 || month > 12 || day < 1 || day > 31) {
+		reasons.push(`Expiry "${text}" is not a real calendar date`);
+		return null;
+	}
+	const calendarDate = new Date(Date.UTC(year, month - 1, day));
+	if (calendarDate.getUTCFullYear() !== year || calendarDate.getUTCMonth() !== month - 1 || calendarDate.getUTCDate() !== day) {
 		reasons.push(`Expiry "${text}" is not a real calendar date`);
 		return null;
 	}

@@ -229,6 +229,14 @@ test('safeNumber nulls out values it cannot trust', () => {
 	assert.equal(safeNumber('7.8', { integer: true }), 8);
 });
 
+test('normalizeExpiry rejects impossible calendar dates and invalid years', () => {
+	const reasons = [];
+	assert.equal(normalizeExpiry('2027-02-29', reasons), null);
+	assert.equal(normalizeExpiry('31/04/2027', reasons), null);
+	assert.equal(normalizeExpiry('29/02/2028', []), '2028-02-29');
+	assert.equal(normalizeExpiry('1800-01-01', []), null);
+});
+
 test('normalizeExpiry rejects an impossible date instead of storing it', () => {
 	const reasons = [];
 	assert.equal(normalizeExpiry('2026-13-45', reasons), null);
