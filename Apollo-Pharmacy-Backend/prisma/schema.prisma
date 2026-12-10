@@ -36,6 +36,7 @@ model Medicine {
 	@@index([dosageForm])
 	@@index([availableQty])
 	@@index([isActive])
+	saleItems SaleItem[]
 }
 
 model Appointment {
@@ -148,6 +149,58 @@ model StockBatch {
 	@@unique([medicineId, batchNumber])
 	@@index([expiryDate])
 	@@index([medicineId, expiryDate])
+}
+
+model Customer {
+	id        String   @id @default(cuid())
+	name      String
+	phone     String?  @unique
+	email     String?
+	createdAt DateTime @default(now())
+	updatedAt DateTime @updatedAt
+	sales     Sale[]
+	@@index([name])
+}
+
+model Sale {
+	id            String     @id @default(cuid())
+	invoiceNumber String     @unique
+	customerId    String?
+	customerName  String
+	customerPhone String?
+	subtotal      Float
+	discount      Float      @default(0)
+	tax           Float      @default(0)
+	total         Float
+	paymentMethod String
+	status        String     @default("COMPLETED")
+	soldBy        String
+	createdAt     DateTime   @default(now())
+	customer      Customer?  @relation(fields: [customerId], references: [id], onDelete: SetNull)
+	items         SaleItem[]
+	@@index([createdAt])
+	@@index([customerId, createdAt])
+	@@index([status, createdAt])
+}
+
+model SaleItem {
+	id           String   @id @default(cuid())
+	saleId       String
+	medicineId   String
+	batchId      String?
+	medicineName String
+	strength     String?
+	dosageForm   String?
+	batchNumber  String?
+	expiryDate   String?
+	quantity     Int
+	unitPrice    Float
+	lineTotal    Float
+	sale         Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+	medicine     Medicine @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+	@@index([saleId])
+	@@index([medicineId])
+	@@index([batchId])
 }
 
 model PushSubscription {

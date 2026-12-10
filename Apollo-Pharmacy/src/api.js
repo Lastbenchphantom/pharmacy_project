@@ -191,6 +191,17 @@ export const getReceipts = async (token, { status, limit, offset } = {}) => (
   asArray(await request(withQuery('/admin/receipts', { status, limit, offset }), { token }))
 )
 
+export const createSale = (token, payload) => request('/admin/sales', {
+  method: 'POST',
+  token,
+  body: JSON.stringify(payload),
+})
+
+export const getSales = (token, params = {}) => request(withQuery('/admin/sales', params), { token })
+export const getSale = (token, saleId) => request(`/admin/sales/${encodeURIComponent(saleId)}`, { token })
+export const getCustomers = (token, params = {}) => request(withQuery('/admin/customers', params), { token })
+
+
 export const createMedicine = (token, payload) => request('/admin/medicines', {
   method: 'POST',
   token,
