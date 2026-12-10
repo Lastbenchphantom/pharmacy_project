@@ -29,6 +29,7 @@ model Medicine {
 	stockTransactions  StockTransaction[]
 	receiptItems       StockReceiptItem[]
 	saleItems          SaleItem[]
+	purchaseOrderItems PurchaseOrderItem[]
 
 	@@index([brandName])
 	@@index([genericName])
@@ -62,6 +63,7 @@ model StockReceipt {
 	fileHash       String   @unique
 	fileData       Bytes
 	status         String   @default("PROCESSING")
+	supplierId     String?
 	uploadedBy     String
 	uploadedAt     DateTime @default(now())
 	processedAt    DateTime?
@@ -78,8 +80,10 @@ model StockReceipt {
 
 	items          StockReceiptItem[]
 	transactions   StockTransaction[]
+	supplier       Supplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
 
 	@@index([status, uploadedAt])
+	@@index([supplierId])
 }
 
 model StockReceiptItem {
@@ -200,6 +204,89 @@ model SaleItem {
 	medicine     Medicine @relation(fields: [medicineId], references: [id], onDelete: Restrict)
 	@@index([saleId])
 	@@index([medicineId])
+	@@index([batchId])
+}
+
+model Supplier {
+	id          String   @id @default(cuid())
+	name        String   @unique
+	contactName String?
+	phone       String?
+	email       String?
+	address     String?
+	notes       String?
+	isActive    Boolean  @default(true)
+	createdAt   DateTime @default(now())
+	updatedAt   DateTime @updatedAt
+	receipts    StockReceipt[]
+	purchaseOrders PurchaseOrder[]
+	@@index([phone])
+	@@index([isActive])
+}
+
+model PurchaseOrder {
+	id            String   @id @default(cuid())
+	orderNumber   String   @unique
+	supplierId    String
+	status        String   @default("DRAFT")
+	expectedDate  DateTime?
+	subtotal      Float    @default(0)
+	notes         String?
+	createdBy     String
+	createdAt     DateTime @default(now())
+	updatedAt     DateTime @updatedAt
+	orderedAt     DateTime?
+	receivedAt    DateTime?
+	supplier      Supplier @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+	items         PurchaseOrderItem[]
+	receipts      PurchaseOrderReceipt[]
+	@@index([supplierId, createdAt])
+	@@index([status, createdAt])
+}
+
+model PurchaseOrderItem {
+	id              String   @id @default(cuid())
+	purchaseOrderId String
+	medicineId      String
+	medicineName    String
+	strength        String?
+	dosageForm      String?
+	orderedQty      Int
+	receivedQty     Int      @default(0)
+	unitCost        Float
+	sellingPrice    Float?
+	lineTotal       Float
+	purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+	medicine        Medicine      @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+	receiptItems    PurchaseOrderReceiptItem[]
+	@@index([purchaseOrderId])
+	@@index([medicineId])
+}
+
+model PurchaseOrderReceipt {
+	id              String   @id @default(cuid())
+	purchaseOrderId String
+	receivedBy      String
+	notes           String?
+	receivedAt      DateTime @default(now())
+	purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
+	items           PurchaseOrderReceiptItem[]
+	@@index([purchaseOrderId, receivedAt])
+}
+
+model PurchaseOrderReceiptItem {
+	id                  String   @id @default(cuid())
+	receiptId           String
+	purchaseOrderItemId String
+	batchId             String?
+	batchNumber         String?
+	expiryDate          String
+	quantity            Int
+	unitCost            Float
+	receipt             PurchaseOrderReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+	purchaseOrderItem   PurchaseOrderItem @relation(fields: [purchaseOrderItemId], references: [id], onDelete: Restrict)
+	@@index([receiptId])
+	@@index([purchaseOrderItemId])
 	@@index([batchId])
 }
 

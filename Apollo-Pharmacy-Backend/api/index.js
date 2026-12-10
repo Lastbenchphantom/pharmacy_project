@@ -283,6 +283,42 @@ const requireStockSchema = async (_req, _res, next) => {
 		next(error);
 	}
 };
+let purchasingSchemaPromise = null;
+const ensurePurchasingSchema = async () => {
+	if (!purchasingSchemaPromise) {
+		purchasingSchemaPromise = (async () => {
+			await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "Supplier" ("id" TEXT NOT NULL, "name" TEXT NOT NULL, "contactName" TEXT, "phone" TEXT, "email" TEXT, "address" TEXT, "notes" TEXT, "isActive" BOOLEAN NOT NULL DEFAULT true, "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT "Supplier_pkey" PRIMARY KEY ("id"))`);
+			await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "Supplier_name_key" ON "Supplier"("name")`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "Supplier_phone_idx" ON "Supplier"("phone")`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "Supplier_isActive_idx" ON "Supplier"("isActive")`);
+			await prisma.$executeRawUnsafe(`ALTER TABLE "StockReceipt" ADD COLUMN IF NOT EXISTS "supplierId" TEXT`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "StockReceipt_supplierId_idx" ON "StockReceipt"("supplierId")`);
+			const supplierForeignKey = await prisma.$queryRawUnsafe(`SELECT 1 FROM pg_constraint WHERE conname = 'StockReceipt_supplierId_fkey' LIMIT 1`).catch(() => []);
+			if (!supplierForeignKey.length) {
+				await prisma.$executeRawUnsafe(`ALTER TABLE "StockReceipt" ADD CONSTRAINT "StockReceipt_supplierId_fkey" FOREIGN KEY ("supplierId") REFERENCES "Supplier"("id") ON DELETE SET NULL ON UPDATE CASCADE`);
+			}
+			await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "PurchaseOrder" ("id" TEXT NOT NULL, "orderNumber" TEXT NOT NULL, "supplierId" TEXT NOT NULL, "status" TEXT NOT NULL DEFAULT 'DRAFT', "expectedDate" TIMESTAMP(3), "subtotal" DOUBLE PRECISION NOT NULL DEFAULT 0, "notes" TEXT, "createdBy" TEXT NOT NULL, "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "orderedAt" TIMESTAMP(3), "receivedAt" TIMESTAMP(3), CONSTRAINT "PurchaseOrder_pkey" PRIMARY KEY ("id"), CONSTRAINT "PurchaseOrder_supplierId_fkey" FOREIGN KEY ("supplierId") REFERENCES "Supplier"("id") ON DELETE RESTRICT ON UPDATE CASCADE)`);
+			await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "PurchaseOrder_orderNumber_key" ON "PurchaseOrder"("orderNumber")`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "PurchaseOrder_supplierId_createdAt_idx" ON "PurchaseOrder"("supplierId", "createdAt")`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "PurchaseOrder_status_createdAt_idx" ON "PurchaseOrder"("status", "createdAt")`);
+			await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "PurchaseOrderItem" ("id" TEXT NOT NULL, "purchaseOrderId" TEXT NOT NULL, "medicineId" TEXT NOT NULL, "medicineName" TEXT NOT NULL, "strength" TEXT, "dosageForm" TEXT, "orderedQty" INTEGER NOT NULL, "receivedQty" INTEGER NOT NULL DEFAULT 0, "unitCost" DOUBLE PRECISION NOT NULL, "sellingPrice" DOUBLE PRECISION, "lineTotal" DOUBLE PRECISION NOT NULL, CONSTRAINT "PurchaseOrderItem_pkey" PRIMARY KEY ("id"), CONSTRAINT "PurchaseOrderItem_purchaseOrderId_fkey" FOREIGN KEY ("purchaseOrderId") REFERENCES "PurchaseOrder"("id") ON DELETE CASCADE ON UPDATE CASCADE, CONSTRAINT "PurchaseOrderItem_medicineId_fkey" FOREIGN KEY ("medicineId") REFERENCES "Medicine"("id") ON DELETE RESTRICT ON UPDATE CASCADE)`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "PurchaseOrderItem_purchaseOrderId_idx" ON "PurchaseOrderItem"("purchaseOrderId")`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "PurchaseOrderItem_medicineId_idx" ON "PurchaseOrderItem"("medicineId")`);
+			await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "PurchaseOrderReceipt" ("id" TEXT NOT NULL, "purchaseOrderId" TEXT NOT NULL, "receivedBy" TEXT NOT NULL, "notes" TEXT, "receivedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT "PurchaseOrderReceipt_pkey" PRIMARY KEY ("id"), CONSTRAINT "PurchaseOrderReceipt_purchaseOrderId_fkey" FOREIGN KEY ("purchaseOrderId") REFERENCES "PurchaseOrder"("id") ON DELETE RESTRICT ON UPDATE CASCADE)`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "PurchaseOrderReceipt_purchaseOrderId_receivedAt_idx" ON "PurchaseOrderReceipt"("purchaseOrderId", "receivedAt")`);
+			await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "PurchaseOrderReceiptItem" ("id" TEXT NOT NULL, "receiptId" TEXT NOT NULL, "purchaseOrderItemId" TEXT NOT NULL, "batchId" TEXT, "batchNumber" TEXT, "expiryDate" TEXT NOT NULL, "quantity" INTEGER NOT NULL, "unitCost" DOUBLE PRECISION NOT NULL, CONSTRAINT "PurchaseOrderReceiptItem_pkey" PRIMARY KEY ("id"), CONSTRAINT "PurchaseOrderReceiptItem_receiptId_fkey" FOREIGN KEY ("receiptId") REFERENCES "PurchaseOrderReceipt"("id") ON DELETE CASCADE ON UPDATE CASCADE, CONSTRAINT "PurchaseOrderReceiptItem_purchaseOrderItemId_fkey" FOREIGN KEY ("purchaseOrderItemId") REFERENCES "PurchaseOrderItem"("id") ON DELETE RESTRICT ON UPDATE CASCADE)`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "PurchaseOrderReceiptItem_receiptId_idx" ON "PurchaseOrderReceiptItem"("receiptId")`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "PurchaseOrderReceiptItem_purchaseOrderItemId_idx" ON "PurchaseOrderReceiptItem"("purchaseOrderItemId")`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "PurchaseOrderReceiptItem_batchId_idx" ON "PurchaseOrderReceiptItem"("batchId")`);
+		})().catch((error) => { purchasingSchemaPromise = null; throw error; });
+	}
+	return purchasingSchemaPromise;
+};
+const requirePurchasingSchema = async (_req, _res, next) => {
+	try { await ensureStockSchema(); await ensurePurchasingSchema(); next(); }
+	catch (error) { next(error); }
+};
+
 
 let salesSchemaPromise = null;
 const ensureSalesSchema = async () => {
@@ -1371,7 +1407,7 @@ app.get('/api/stock/receipt/:id', requireAdmin, requireStockSchema, async (req, 
 	}
 });
 
-app.post('/api/stock/receipt/confirm', requireAdmin, requireStockSchema, async (req, res, next) => {
+app.post('/api/stock/receipt/confirm', requireAdmin, requirePurchasingSchema, async (req, res, next) => {
 	const receiptId = typeof req.body?.receiptId === 'string' ? req.body.receiptId : '';
 	const reviewItems = Array.isArray(req.body?.items) ? req.body.items : null;
 	const receiptMeta = req.body?.receipt && typeof req.body.receipt === 'object' ? req.body.receipt : {};
@@ -1573,6 +1609,15 @@ app.post('/api/stock/receipt/confirm', requireAdmin, requireStockSchema, async (
 			}));
 
 			const supplierName = typeof receiptMeta.supplierName === 'string' ? receiptMeta.supplierName.trim() || null : undefined;
+			let supplierId = null;
+			if (supplierName) {
+				const suppliers = await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Supplier" WHERE LOWER("name") = LOWER(${supplierName}) LIMIT 1 FOR UPDATE`);
+				if (suppliers.length) supplierId = suppliers[0].id;
+				else {
+					supplierId = crypto.randomUUID();
+					await tx.$executeRaw(Prisma.sql`INSERT INTO "Supplier" ("id", "name", "isActive", "createdAt", "updatedAt") VALUES (${supplierId}, ${supplierName}, true, NOW(), NOW())`);
+				}
+			}
 			const invoiceNumber = typeof receiptMeta.invoiceNumber === 'string' ? receiptMeta.invoiceNumber.trim() || null : undefined;
 			const purchaseDate = typeof receiptMeta.purchaseDate === 'string' ? receiptMeta.purchaseDate.trim() || null : undefined;
 			const subtotal = receiptMeta.subtotal != null && Number.isFinite(Number(receiptMeta.subtotal)) ? Number(receiptMeta.subtotal) : undefined;
@@ -1586,6 +1631,7 @@ app.post('/api/stock/receipt/confirm', requireAdmin, requireStockSchema, async (
 					"confirmedBy" = ${req.adminId || 'admin'},
 					"confirmedAt" = NOW(),
 					"fileData" = ${Buffer.alloc(0)},
+					"supplierId" = COALESCE(${supplierId}, "supplierId"),
 					"supplierName" = COALESCE(${supplierName ?? null}, "supplierName"),
 					"invoiceNumber" = COALESCE(${invoiceNumber ?? null}, "invoiceNumber"),
 					"purchaseDate" = COALESCE(${purchaseDate ?? null}, "purchaseDate"),
@@ -2629,6 +2675,309 @@ app.get('/api/admin/sales/:id', requireAdmin, requireSalesSchema, async (req, re
 		if (!sale) return res.status(404).json({ error: 'Sale not found.' });
 		res.json(sale);
 	} catch (error) { next(error); }
+});
+
+
+const getPurchaseOrderDetails = async (orderId) => {
+	const orders = await prisma.$queryRaw(Prisma.sql`
+		SELECT p.*, s."name" AS "supplierName", s."phone" AS "supplierPhone", s."email" AS "supplierEmail"
+		FROM "PurchaseOrder" p JOIN "Supplier" s ON s."id" = p."supplierId" WHERE p."id" = ${orderId}
+	`);
+	if (!orders.length) return null;
+	const items = await prisma.$queryRaw(Prisma.sql`
+		SELECT i.*, m."availableQty" AS "currentStock"
+		FROM "PurchaseOrderItem" i LEFT JOIN "Medicine" m ON m."id" = i."medicineId"
+		WHERE i."purchaseOrderId" = ${orderId} ORDER BY i."id"
+	`);
+	const receipts = await prisma.$queryRaw(Prisma.sql`
+		SELECT r.*, COALESCE(json_agg(json_build_object(
+			'id', ri."id", 'purchaseOrderItemId', ri."purchaseOrderItemId",
+			'batchNumber', ri."batchNumber", 'expiryDate', ri."expiryDate",
+			'quantity', ri."quantity", 'unitCost', ri."unitCost"
+		)) FILTER (WHERE ri."id" IS NOT NULL), '[]'::json) AS "items"
+		FROM "PurchaseOrderReceipt" r LEFT JOIN "PurchaseOrderReceiptItem" ri ON ri."receiptId" = r."id"
+		WHERE r."purchaseOrderId" = ${orderId}
+		GROUP BY r."id" ORDER BY r."receivedAt" DESC
+	`);
+	return serializeDatabaseValue({ ...orders[0], items, receipts });
+};
+
+app.get('/api/admin/suppliers', requireAdmin, requirePurchasingSchema, async (req, res, next) => {
+	try {
+		const { limit, offset, page } = parseLimitOffset(req.query, 50, 100);
+		const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+		const activeOnly = req.query.includeInactive !== 'true';
+		const pattern = `%${escapeIlikePattern(search)}%`;
+		const rows = await prisma.$queryRaw(Prisma.sql`
+			SELECT s."id", s."name", s."contactName", s."phone", s."email", s."address", s."notes", s."isActive", s."createdAt",
+				COUNT(DISTINCT r."id")::int AS "receiptCount", COUNT(DISTINCT p."id")::int AS "purchaseOrderCount"
+			FROM "Supplier" s
+			LEFT JOIN "StockReceipt" r ON r."supplierId" = s."id"
+			LEFT JOIN "PurchaseOrder" p ON p."supplierId" = s."id"
+			WHERE (${search} = '' OR s."name" ILIKE ${pattern} OR COALESCE(s."phone", '') ILIKE ${pattern} OR COALESCE(s."email", '') ILIKE ${pattern})
+			AND (${activeOnly} = false OR s."isActive" = true)
+			GROUP BY s."id" ORDER BY s."name" ASC LIMIT ${limit} OFFSET ${offset}
+		`);
+		const counts = await prisma.$queryRaw(Prisma.sql`
+			SELECT COUNT(*)::int AS "total" FROM "Supplier" s
+			WHERE (${search} = '' OR s."name" ILIKE ${pattern} OR COALESCE(s."phone", '') ILIKE ${pattern} OR COALESCE(s."email", '') ILIKE ${pattern})
+			AND (${activeOnly} = false OR s."isActive" = true)
+		`);
+		const total = Number(counts[0]?.total || 0);
+		res.json(serializeDatabaseValue({ items: rows, pagination: { page, limit, offset, total, totalPages: Math.max(1, Math.ceil(total / limit)) } }));
+	} catch (error) { next(error); }
+});
+
+app.post('/api/admin/suppliers', requireAdmin, requirePurchasingSchema, async (req, res, next) => {
+	const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 160) : '';
+	const contactName = typeof req.body?.contactName === 'string' ? req.body.contactName.trim().slice(0, 120) : null;
+	const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim().slice(0, 40) : null;
+	const email = typeof req.body?.email === 'string' ? req.body.email.trim().slice(0, 160) : null;
+	const address = typeof req.body?.address === 'string' ? req.body.address.trim().slice(0, 500) : null;
+	const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim().slice(0, 1000) : null;
+	if (!name) return res.status(400).json({ error: 'Supplier name is required.' });
+	if (email && !/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: 'Supplier email is invalid.' });
+	try {
+		const existing = await prisma.$queryRaw(Prisma.sql`SELECT "id" FROM "Supplier" WHERE LOWER("name") = LOWER(${name}) LIMIT 1`);
+		if (existing.length) return res.status(409).json({ error: 'A supplier with this name already exists.' });
+		const id = crypto.randomUUID();
+		await prisma.$executeRaw(Prisma.sql`
+			INSERT INTO "Supplier" ("id", "name", "contactName", "phone", "email", "address", "notes", "isActive", "createdAt", "updatedAt")
+			VALUES (${id}, ${name}, ${contactName}, ${phone}, ${email}, ${address}, ${notes}, true, NOW(), NOW())
+		`);
+		const rows = await prisma.$queryRaw(Prisma.sql`SELECT * FROM "Supplier" WHERE "id" = ${id}`);
+		res.status(201).json(serializeDatabaseValue(rows[0]));
+	} catch (error) { next(error); }
+});
+
+app.patch('/api/admin/suppliers/:id', requireAdmin, requirePurchasingSchema, async (req, res, next) => {
+	const fields = ['name', 'contactName', 'phone', 'email', 'address', 'notes'];
+	const values = {};
+	for (const field of fields) {
+		if (Object.prototype.hasOwnProperty.call(req.body || {}, field)) values[field] = typeof req.body[field] === 'string' ? req.body[field].trim() : null;
+	}
+	if (values.name !== undefined && !values.name) return res.status(400).json({ error: 'Supplier name cannot be empty.' });
+	if (values.email && !/^\S+@\S+\.\S+$/.test(values.email)) return res.status(400).json({ error: 'Supplier email is invalid.' });
+	const isActive = typeof req.body?.isActive === 'boolean' ? req.body.isActive : undefined;
+	try {
+		const current = await prisma.$queryRaw(Prisma.sql`SELECT "id" FROM "Supplier" WHERE "id" = ${req.params.id}`);
+		if (!current.length) return res.status(404).json({ error: 'Supplier not found.' });
+		if (values.name) {
+			const duplicate = await prisma.$queryRaw(Prisma.sql`SELECT "id" FROM "Supplier" WHERE LOWER("name") = LOWER(${values.name}) AND "id" <> ${req.params.id} LIMIT 1`);
+			if (duplicate.length) return res.status(409).json({ error: 'A supplier with this name already exists.' });
+		}
+		await prisma.$executeRaw(Prisma.sql`
+			UPDATE "Supplier" SET
+				"name" = COALESCE(${values.name ?? null}, "name"),
+				"contactName" = CASE WHEN ${Object.hasOwn(values, 'contactName')} THEN ${values.contactName} ELSE "contactName" END,
+				"phone" = CASE WHEN ${Object.hasOwn(values, 'phone')} THEN ${values.phone} ELSE "phone" END,
+				"email" = CASE WHEN ${Object.hasOwn(values, 'email')} THEN ${values.email} ELSE "email" END,
+				"address" = CASE WHEN ${Object.hasOwn(values, 'address')} THEN ${values.address} ELSE "address" END,
+				"notes" = CASE WHEN ${Object.hasOwn(values, 'notes')} THEN ${values.notes} ELSE "notes" END,
+				"isActive" = COALESCE(${isActive ?? null}, "isActive"),
+				"updatedAt" = NOW()
+			WHERE "id" = ${req.params.id}
+		`);
+		const rows = await prisma.$queryRaw(Prisma.sql`SELECT * FROM "Supplier" WHERE "id" = ${req.params.id}`);
+		res.json(serializeDatabaseValue(rows[0]));
+	} catch (error) { next(error); }
+});
+
+app.get('/api/admin/purchase-orders', requireAdmin, requirePurchasingSchema, async (req, res, next) => {
+	try {
+		const { limit, offset, page } = parseLimitOffset(req.query, 25, 100);
+		const status = typeof req.query.status === 'string' && req.query.status.trim() ? req.query.status.trim().toUpperCase() : null;
+		const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+		const pattern = `%${escapeIlikePattern(search)}%`;
+		const rows = await prisma.$queryRaw(Prisma.sql`
+			SELECT p."id", p."orderNumber", p."status", p."expectedDate", p."subtotal", p."createdAt", p."orderedAt", p."receivedAt",
+				s."id" AS "supplierId", s."name" AS "supplierName",
+				COUNT(DISTINCT i."id")::int AS "itemCount", COALESCE(SUM(i."orderedQty"), 0)::int AS "orderedQty", COALESCE(SUM(i."receivedQty"), 0)::int AS "receivedQty"
+			FROM "PurchaseOrder" p JOIN "Supplier" s ON s."id" = p."supplierId"
+			LEFT JOIN "PurchaseOrderItem" i ON i."purchaseOrderId" = p."id"
+			WHERE (${status}::text IS NULL OR p."status" = ${status})
+			AND (${search} = '' OR p."orderNumber" ILIKE ${pattern} OR s."name" ILIKE ${pattern})
+			GROUP BY p."id", s."id" ORDER BY p."createdAt" DESC LIMIT ${limit} OFFSET ${offset}
+		`);
+		const counts = await prisma.$queryRaw(Prisma.sql`
+			SELECT COUNT(*)::int AS "total" FROM "PurchaseOrder" p JOIN "Supplier" s ON s."id" = p."supplierId"
+			WHERE (${status}::text IS NULL OR p."status" = ${status}) AND (${search} = '' OR p."orderNumber" ILIKE ${pattern} OR s."name" ILIKE ${pattern})
+		`);
+		const total = Number(counts[0]?.total || 0);
+		res.json(serializeDatabaseValue({ items: rows, pagination: { page, limit, offset, total, totalPages: Math.max(1, Math.ceil(total / limit)) } }));
+	} catch (error) { next(error); }
+});
+
+app.get('/api/admin/purchase-orders/:id', requireAdmin, requirePurchasingSchema, async (req, res, next) => {
+	try {
+		const order = await getPurchaseOrderDetails(req.params.id);
+		if (!order) return res.status(404).json({ error: 'Purchase order not found.' });
+		res.json(order);
+	} catch (error) { next(error); }
+});
+
+app.post('/api/admin/purchase-orders', requireAdmin, requirePurchasingSchema, async (req, res, next) => {
+	const supplierId = typeof req.body?.supplierId === 'string' ? req.body.supplierId.trim() : '';
+	const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+	const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim().slice(0, 1000) : null;
+	const expectedDate = req.body?.expectedDate ? parseExpiryDate(req.body.expectedDate) : null;
+	if (!supplierId) return res.status(400).json({ error: 'Select a supplier.' });
+	if (!rawItems.length || rawItems.length > 100) return res.status(400).json({ error: 'Add between 1 and 100 purchase order items.' });
+	if (req.body?.expectedDate && !expectedDate) return res.status(400).json({ error: 'Expected delivery date is invalid.' });
+	const ids = new Set();
+	for (const item of rawItems) {
+		const medicineId = typeof item?.medicineId === 'string' ? item.medicineId.trim() : '';
+		const qty = Number(item?.orderedQty);
+		const cost = Number(item?.unitCost);
+		const selling = item?.sellingPrice == null || item.sellingPrice === '' ? null : Number(item.sellingPrice);
+		if (!medicineId || ids.has(medicineId)) return res.status(400).json({ error: 'Each medicine can appear only once in a purchase order.' });
+		ids.add(medicineId);
+		if (!Number.isInteger(qty) || qty <= 0 || qty > 1000000) return res.status(400).json({ error: 'Ordered quantities must be positive whole numbers.' });
+		if (!Number.isFinite(cost) || cost < 0) return res.status(400).json({ error: 'Unit costs must be non-negative amounts.' });
+		if (selling != null && (!Number.isFinite(selling) || selling < 0)) return res.status(400).json({ error: 'Selling prices must be non-negative amounts.' });
+	}
+	try {
+		const id = crypto.randomUUID();
+		const orderNumber = `PO-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+		await prisma.$transaction(async (tx) => {
+			const suppliers = await tx.$queryRaw(Prisma.sql`SELECT "id", "isActive" FROM "Supplier" WHERE "id" = ${supplierId} FOR UPDATE`);
+			if (!suppliers.length) throw Object.assign(new Error('Supplier not found.'), { statusCode: 400 });
+			if (suppliers[0].isActive === false) throw Object.assign(new Error('This supplier is inactive.'), { statusCode: 400 });
+			const prepared = [];
+			for (const item of rawItems) {
+				const medicineId = item.medicineId.trim();
+				const rows = await tx.$queryRaw(Prisma.sql`SELECT "id", "brandName", "strength", "dosageForm", "isActive" FROM "Medicine" WHERE "id" = ${medicineId} FOR UPDATE`);
+				if (!rows.length || rows[0].isActive === false) throw Object.assign(new Error('A selected medicine is missing or inactive.'), { statusCode: 400 });
+				prepared.push({ item, medicine: rows[0], quantity: Number(item.orderedQty), unitCost: Number(item.unitCost), sellingPrice: item.sellingPrice == null || item.sellingPrice === '' ? null : Number(item.sellingPrice) });
+			}
+			const subtotal = Number(prepared.reduce((sum, x) => sum + x.quantity * x.unitCost, 0).toFixed(2));
+			await tx.$executeRaw(Prisma.sql`
+				INSERT INTO "PurchaseOrder" ("id", "orderNumber", "supplierId", "status", "expectedDate", "subtotal", "notes", "createdBy", "createdAt", "updatedAt")
+				VALUES (${id}, ${orderNumber}, ${supplierId}, 'DRAFT', ${expectedDate}, ${subtotal}, ${notes}, ${req.adminId || 'admin'}, NOW(), NOW())
+			`);
+			for (const entry of prepared) {
+				await tx.$executeRaw(Prisma.sql`
+					INSERT INTO "PurchaseOrderItem" ("id", "purchaseOrderId", "medicineId", "medicineName", "strength", "dosageForm", "orderedQty", "receivedQty", "unitCost", "sellingPrice", "lineTotal")
+					VALUES (${crypto.randomUUID()}, ${id}, ${entry.medicine.id}, ${entry.medicine.brandName}, ${entry.medicine.strength || null}, ${entry.medicine.dosageForm || null}, ${entry.quantity}, 0, ${entry.unitCost}, ${entry.sellingPrice}, ${Number((entry.quantity * entry.unitCost).toFixed(2))})
+				`);
+			}
+		}, { maxWait: 10000, timeout: 30000 });
+		res.status(201).json(await getPurchaseOrderDetails(id));
+	} catch (error) {
+		if (error.statusCode === 400) return res.status(400).json({ error: error.message });
+		next(error);
+	}
+});
+
+app.patch('/api/admin/purchase-orders/:id/status', requireAdmin, requirePurchasingSchema, async (req, res, next) => {
+	const nextStatus = typeof req.body?.status === 'string' ? req.body.status.trim().toUpperCase() : '';
+	if (!['ORDERED', 'CANCELLED'].includes(nextStatus)) return res.status(400).json({ error: 'Status must be ORDERED or CANCELLED.' });
+	try {
+		const result = await prisma.$transaction(async (tx) => {
+			const orders = await tx.$queryRaw(Prisma.sql`SELECT "id", "status" FROM "PurchaseOrder" WHERE "id" = ${req.params.id} FOR UPDATE`);
+			if (!orders.length) return 'missing';
+			if (nextStatus === 'ORDERED' && orders[0].status !== 'DRAFT') throw Object.assign(new Error('Only draft purchase orders can be marked ordered.'), { statusCode: 400 });
+			if (nextStatus === 'CANCELLED') {
+				const received = await tx.$queryRaw(Prisma.sql`SELECT COALESCE(SUM("receivedQty"), 0)::int AS "received" FROM "PurchaseOrderItem" WHERE "purchaseOrderId" = ${req.params.id}`);
+				if (Number(received[0]?.received || 0) > 0) throw Object.assign(new Error('A purchase order with received stock cannot be cancelled.'), { statusCode: 400 });
+				if (['RECEIVED', 'CANCELLED'].includes(orders[0].status)) throw Object.assign(new Error('This purchase order cannot be cancelled.'), { statusCode: 400 });
+			}
+			await tx.$executeRaw(Prisma.sql`UPDATE "PurchaseOrder" SET "status" = ${nextStatus}, "orderedAt" = CASE WHEN ${nextStatus} = 'ORDERED' THEN NOW() ELSE "orderedAt" END, "updatedAt" = NOW() WHERE "id" = ${req.params.id}`);
+			return 'updated';
+		});
+		if (result === 'missing') return res.status(404).json({ error: 'Purchase order not found.' });
+		res.json(await getPurchaseOrderDetails(req.params.id));
+	} catch (error) {
+		if (error.statusCode === 400) return res.status(400).json({ error: error.message });
+		next(error);
+	}
+});
+
+app.post('/api/admin/purchase-orders/:id/receive', requireAdmin, requirePurchasingSchema, async (req, res, next) => {
+	const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+	const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim().slice(0, 500) : null;
+	if (!rawItems.length || rawItems.length > 100) return res.status(400).json({ error: 'Select at least one purchase order line to receive.' });
+	const seen = new Set();
+	for (const item of rawItems) {
+		if (typeof item?.purchaseOrderItemId !== 'string' || !item.purchaseOrderItemId || seen.has(item.purchaseOrderItemId)) return res.status(400).json({ error: 'Each received line must be unique.' });
+		seen.add(item.purchaseOrderItemId);
+		if (!Number.isInteger(Number(item.quantity)) || Number(item.quantity) <= 0) return res.status(400).json({ error: 'Received quantities must be positive whole numbers.' });
+		const expiry = parseExpiryDate(item.expiryDate);
+		const today = new Date();
+		today.setUTCHours(0, 0, 0, 0);
+		if (!expiry || expiry < today) return res.status(400).json({ error: 'Each received batch must have a valid expiry date that is not in the past.' });
+	}
+	try {
+		await prisma.$transaction(async (tx) => {
+			const orders = await tx.$queryRaw(Prisma.sql`SELECT "id", "orderNumber", "status" FROM "PurchaseOrder" WHERE "id" = ${req.params.id} FOR UPDATE`);
+			if (!orders.length) throw Object.assign(new Error('Purchase order not found.'), { statusCode: 404 });
+			if (!['ORDERED', 'PARTIALLY_RECEIVED'].includes(orders[0].status)) throw Object.assign(new Error('Only ordered purchase orders can receive stock.'), { statusCode: 400 });
+			const order = orders[0];
+			const receiptId = crypto.randomUUID();
+			await tx.$executeRaw(Prisma.sql`INSERT INTO "PurchaseOrderReceipt" ("id", "purchaseOrderId", "receivedBy", "notes", "receivedAt") VALUES (${receiptId}, ${order.id}, ${req.adminId || 'admin'}, ${notes}, NOW())`);
+			for (const received of rawItems) {
+				const lines = await tx.$queryRaw(Prisma.sql`
+					SELECT i.*, m."isActive", m."availableQty" FROM "PurchaseOrderItem" i
+					JOIN "Medicine" m ON m."id" = i."medicineId"
+					WHERE i."id" = ${received.purchaseOrderItemId} AND i."purchaseOrderId" = ${order.id}
+					FOR UPDATE OF i, m
+				`);
+				if (!lines.length) throw Object.assign(new Error('A selected purchase order line does not belong to this order.'), { statusCode: 400 });
+				const line = lines[0];
+				const quantity = Number(received.quantity);
+				const remaining = Number(line.orderedQty) - Number(line.receivedQty);
+				if (line.isActive === false) throw Object.assign(new Error(`${line.medicineName} is inactive and cannot receive stock.`), { statusCode: 400 });
+				if (quantity > remaining) throw Object.assign(new Error(`Received quantity exceeds the remaining quantity for ${line.medicineName}.`), { statusCode: 400 });
+				const expiryDate = parseExpiryDate(received.expiryDate);
+				if (!expiryDate) throw Object.assign(new Error(`Expiry date is invalid for ${line.medicineName}.`), { statusCode: 400 });
+				const batchNumber = normalizeBatchNumber(received.batchNumber);
+				await seedLegacyStockBatchIfNeeded(tx, line.medicineId);
+				await recomputeMedicineQty(tx, line.medicineId);
+				const beforeRows = await tx.$queryRaw(Prisma.sql`SELECT "availableQty" FROM "Medicine" WHERE "id" = ${line.medicineId}`);
+				const previousStock = Number(beforeRows[0]?.availableQty || 0);
+				const existingBatch = await findStockBatch(tx, line.medicineId, batchNumber, expiryDate);
+				const existingExpiry = existingBatch?.expiryDate ? new Date(existingBatch.expiryDate).toISOString().slice(0, 10) : null;
+				const incomingExpiry = expiryDateToStorageString(expiryDate);
+				if (existingExpiry && existingExpiry !== incomingExpiry) {
+					throw Object.assign(new Error(`Batch ${batchNumber || '(no number)'} already exists for ${line.medicineName} with a different expiry date.`), { statusCode: 400 });
+				}
+				const batch = await addToStockBatch(tx, {
+					medicineId: line.medicineId, batchNumber, expiryDate, quantityDelta: quantity,
+					purchasePrice: Number(line.unitCost), sellingPrice: line.sellingPrice == null ? null : Number(line.sellingPrice),
+				});
+				if (line.sellingPrice != null) {
+					await tx.$executeRaw(Prisma.sql`UPDATE "Medicine" SET "piece_price" = ${Number(line.sellingPrice)}, "updatedAt" = NOW() WHERE "id" = ${line.medicineId}`);
+				}
+				const newStock = await recomputeMedicineQty(tx, line.medicineId);
+				if (newStock > 2147483647) throw Object.assign(new Error('Stock quantity is too large.'), { statusCode: 400 });
+				await writeStockTransaction(tx, {
+					medicineId: line.medicineId, batchId: batch.id, transactionType: 'PURCHASE',
+					quantity, previousStock, newStock, batchNumber, expiryDate,
+					reason: `Purchase order ${order.orderNumber}`, createdBy: req.adminId || 'admin',
+				});
+				await tx.$executeRaw(Prisma.sql`
+					INSERT INTO "PurchaseOrderReceiptItem" ("id", "receiptId", "purchaseOrderItemId", "batchId", "batchNumber", "expiryDate", "quantity", "unitCost")
+					VALUES (${crypto.randomUUID()}, ${receiptId}, ${line.id}, ${batch.id}, ${batchNumber}, ${expiryDateToStorageString(expiryDate)}, ${quantity}, ${Number(line.unitCost)})
+				`);
+				await tx.$executeRaw(Prisma.sql`UPDATE "PurchaseOrderItem" SET "receivedQty" = "receivedQty" + ${quantity} WHERE "id" = ${line.id}`);
+			}
+			const remainingRows = await tx.$queryRaw(Prisma.sql`
+				SELECT COUNT(*)::int AS "remaining" FROM "PurchaseOrderItem"
+				WHERE "purchaseOrderId" = ${order.id} AND "receivedQty" < "orderedQty"
+			`);
+			const fullyReceived = Number(remainingRows[0]?.remaining || 0) === 0;
+			await tx.$executeRaw(Prisma.sql`
+				UPDATE "PurchaseOrder" SET "status" = ${fullyReceived ? 'RECEIVED' : 'PARTIALLY_RECEIVED'},
+					"receivedAt" = CASE WHEN ${fullyReceived} THEN NOW() ELSE "receivedAt" END, "updatedAt" = NOW()
+				WHERE "id" = ${order.id}
+			`);
+		}, { maxWait: 10000, timeout: 30000 });
+		res.json(await getPurchaseOrderDetails(req.params.id));
+	} catch (error) {
+		if (error.statusCode === 404) return res.status(404).json({ error: error.message });
+		if (error.statusCode === 400) return res.status(400).json({ error: error.message });
+		next(error);
+	}
 });
 
 const escapeCsvCell = (value) => {

@@ -39,6 +39,8 @@ jobs:
           cache: npm
           cache-dependency-path: Apollo-Pharmacy-Backend/package-lock.json
       - run: npm ci
+      - run: node --check api/index.js
+      - run: node --check salesMath.js
       - run: npm run prisma:validate
       - run: npm run test:unit
       - run: npm run test:ocr
