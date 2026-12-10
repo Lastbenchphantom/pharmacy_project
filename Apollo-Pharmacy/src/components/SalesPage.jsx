@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createSale, getCustomers, getMedicines, getSales, getSale } from '../api'
 
 const TOKEN_KEY = 'apollo-admin-token'
@@ -25,18 +25,18 @@ export default function SalesPage() {
   const d = Number(discount) || 0
   const t = Number(tax) || 0
 
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     const [s, c] = await Promise.all([getSales(token, { limit: 20 }), getCustomers(token, { limit: 12 })])
     setSales(s.items || [])
     setCustomers(c.items || [])
-  }
+  }, [token])
 
   useEffect(() => {
-    if (!token) return
+    if (!token) return undefined
     let live = true
     refresh().catch((e) => { if (live) setError(e.message) }).finally(() => { if (live) setLoading(false) })
     return () => { live = false }
-  }, [token])
+  }, [token, refresh])
 
   const searchItems = async (e) => {
     e.preventDefault()
