@@ -33,6 +33,8 @@ const {
 	safeNumber,
 } = require('../ocr/structuredOutput');
 
+const { calculateSaleTotals } = require('../salesMath');
+
 const cell = (text, x0, y0, x1, y1, confidence = 0.95) => ({
 	text,
 	confidence,
@@ -559,4 +561,20 @@ test('a date that lands in a numeric column is never read as a quantity or price
 	assert.equal(parseMoney('30/06/2028'), null);
 	assert.equal(parseQuantity('2'), 2);
 	assert.equal(parseMoney('62.50'), 62.5);
+});
+
+
+test('calculateSaleTotals calculates subtotal, discount, tax, and total', () => {
+	assert.deepEqual(calculateSaleTotals([
+		{ quantity: 2, unitPrice: 12.5 }, { quantity: 1, unitPrice: 10 },
+	], 5, 2.5), { subtotal: 35, discount: 5, tax: 2.5, total: 32.5 });
+});
+
+test('calculateSaleTotals rejects discounts greater than subtotal', () => {
+	assert.throws(() => calculateSaleTotals([{ quantity: 1, unitPrice: 10 }], 11, 0), /Discount cannot exceed/);
+});
+
+test('calculateSaleTotals rejects invalid sale quantities and prices', () => {
+	assert.throws(() => calculateSaleTotals([{ quantity: 0, unitPrice: 10 }]), /quantity or price is invalid/);
+	assert.throws(() => calculateSaleTotals([{ quantity: 1, unitPrice: -1 }]), /quantity or price is invalid/);
 });

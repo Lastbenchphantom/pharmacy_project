@@ -1,10 +1,6 @@
 import { useEffect, useState } from 'react'
 import { createMedicine, findSimilarMedicines, updateMedicine } from '../api'
-
-export const DOSAGE_FORMS = [
-  'Tablet', 'Capsule', 'Syrup', 'Suspension', 'Injection', 'Saline',
-  'Cream', 'Ointment', 'Drops', 'Inhaler', 'Powder', 'Sachet', 'Other',
-]
+import { DOSAGE_FORMS } from '../constants/dosageForms'
 
 const emptyForm = {
   brandName: '',

@@ -185,7 +185,6 @@ export default function ReceiptListPage() {
               {isLoading && <tr><td className="p-3 text-[#607487]" colSpan={6}>Loading receipts…</td></tr>}
               {!isLoading && rows.length === 0 && <tr><td className="p-3 text-[#607487]" colSpan={6}>No receipts found</td></tr>}
               {rows.map((receipt) => {
-                const canOpen = true
                 const canDelete = receipt.status !== 'CONFIRMED'
                 const canRetry = receipt.status === 'FAILED'
                 return (

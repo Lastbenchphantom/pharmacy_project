@@ -7,6 +7,7 @@ const cors = require('cors');
 const nodemailer = require('nodemailer');
 const webpush = require('web-push');
 const { Prisma, PrismaClient } = require('@prisma/client');
+const { calculateSaleTotals } = require('../salesMath');
 
 const app = express();
 const DEFAULT_MEDICINE_API_URL = 'https://huggingface.co/datasets/Mahadih534/all-Bangladeshi-medicines/raw/main/medicine.csv';
@@ -281,6 +282,31 @@ const requireStockSchema = async (_req, _res, next) => {
 	} catch (error) {
 		next(error);
 	}
+};
+
+let salesSchemaPromise = null;
+const ensureSalesSchema = async () => {
+	if (!salesSchemaPromise) {
+		salesSchemaPromise = (async () => {
+			await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "Customer" ("id" TEXT NOT NULL, "name" TEXT NOT NULL, "phone" TEXT, "email" TEXT, "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT "Customer_pkey" PRIMARY KEY ("id"))`);
+			await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "Customer_phone_key" ON "Customer"("phone")`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "Customer_name_idx" ON "Customer"("name")`);
+			await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "Sale" ("id" TEXT NOT NULL, "invoiceNumber" TEXT NOT NULL, "customerId" TEXT, "customerName" TEXT NOT NULL, "customerPhone" TEXT, "subtotal" DOUBLE PRECISION NOT NULL, "discount" DOUBLE PRECISION NOT NULL DEFAULT 0, "tax" DOUBLE PRECISION NOT NULL DEFAULT 0, "total" DOUBLE PRECISION NOT NULL, "paymentMethod" TEXT NOT NULL, "status" TEXT NOT NULL DEFAULT 'COMPLETED', "soldBy" TEXT NOT NULL, "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT "Sale_pkey" PRIMARY KEY ("id"), CONSTRAINT "Sale_customerId_fkey" FOREIGN KEY ("customerId") REFERENCES "Customer"("id") ON DELETE SET NULL ON UPDATE CASCADE)`);
+			await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "Sale_invoiceNumber_key" ON "Sale"("invoiceNumber")`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "Sale_createdAt_idx" ON "Sale"("createdAt")`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "Sale_customerId_createdAt_idx" ON "Sale"("customerId", "createdAt")`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "Sale_status_createdAt_idx" ON "Sale"("status", "createdAt")`);
+			await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "SaleItem" ("id" TEXT NOT NULL, "saleId" TEXT NOT NULL, "medicineId" TEXT NOT NULL, "batchId" TEXT, "medicineName" TEXT NOT NULL, "strength" TEXT, "dosageForm" TEXT, "batchNumber" TEXT, "expiryDate" TEXT, "quantity" INTEGER NOT NULL, "unitPrice" DOUBLE PRECISION NOT NULL, "lineTotal" DOUBLE PRECISION NOT NULL, CONSTRAINT "SaleItem_pkey" PRIMARY KEY ("id"), CONSTRAINT "SaleItem_saleId_fkey" FOREIGN KEY ("saleId") REFERENCES "Sale"("id") ON DELETE CASCADE ON UPDATE CASCADE, CONSTRAINT "SaleItem_medicineId_fkey" FOREIGN KEY ("medicineId") REFERENCES "Medicine"("id") ON DELETE RESTRICT ON UPDATE CASCADE)`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "SaleItem_saleId_idx" ON "SaleItem"("saleId")`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "SaleItem_medicineId_idx" ON "SaleItem"("medicineId")`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "SaleItem_batchId_idx" ON "SaleItem"("batchId")`);
+		})().catch((error) => { salesSchemaPromise = null; throw error; });
+	}
+	return salesSchemaPromise;
+};
+const requireSalesSchema = async (_req, _res, next) => {
+	try { await ensureStockSchema(); await ensureSalesSchema(); next(); }
+	catch (error) { next(error); }
 };
 
 const allowedOrigins = (() => {
@@ -2435,6 +2461,174 @@ app.post('/api/chat', rateLimit('chat', 15, 60_000), async (req, res, next) => {
 	} catch (error) {
 		next(error);
 	}
+});
+
+
+const getSaleDetails = async (saleId) => {
+	const sales = await prisma.$queryRaw(Prisma.sql`SELECT s.*, c."email" AS "customerEmail" FROM "Sale" s LEFT JOIN "Customer" c ON c."id" = s."customerId" WHERE s."id" = ${saleId}`);
+	if (!sales.length) return null;
+	const items = await prisma.$queryRaw(Prisma.sql`SELECT * FROM "SaleItem" WHERE "saleId" = ${saleId} ORDER BY "id"`);
+	return serializeDatabaseValue({ ...sales[0], items });
+};
+
+const consumeStockFefo = async (tx, medicineId, amount) => {
+	let remaining = amount;
+	const allocations = [];
+	const batches = await tx.$queryRaw(Prisma.sql`
+		SELECT * FROM "StockBatch" WHERE "medicineId" = ${medicineId} AND "quantity" > 0
+		AND ("expiryDate" IS NULL OR "expiryDate"::date >= CURRENT_DATE)
+		ORDER BY CASE WHEN "expiryDate" IS NULL THEN 1 ELSE 0 END, "expiryDate" ASC, "createdAt" ASC FOR UPDATE
+	`);
+	for (const batch of batches) {
+		if (remaining <= 0) break;
+		const take = Math.min(Number(batch.quantity), remaining);
+		await tx.$executeRaw(Prisma.sql`UPDATE "StockBatch" SET "quantity" = ${Number(batch.quantity) - take}, "updatedAt" = NOW() WHERE "id" = ${batch.id}`);
+		allocations.push({ batch, quantity: take });
+		remaining -= take;
+	}
+	if (remaining > 0) throw Object.assign(new Error('Not enough sellable stock. Expired batches are excluded.'), { statusCode: 400 });
+	return allocations;
+};
+
+app.post('/api/admin/sales', requireAdmin, requireSalesSchema, async (req, res, next) => {
+	const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+	const paymentMethod = typeof req.body?.paymentMethod === 'string' ? req.body.paymentMethod.trim().toUpperCase() : 'CASH';
+	const allowedMethods = new Set(['CASH', 'CARD', 'MOBILE_BANKING', 'BANK_TRANSFER']);
+	const customerName = typeof req.body?.customerName === 'string' ? req.body.customerName.trim().slice(0, 120) : '';
+	const customerPhone = typeof req.body?.customerPhone === 'string' ? req.body.customerPhone.trim().slice(0, 32) : '';
+	const customerEmail = typeof req.body?.customerEmail === 'string' ? req.body.customerEmail.trim().slice(0, 160) : '';
+	const discount = req.body?.discount == null || req.body.discount === '' ? 0 : Number(req.body.discount);
+	const tax = req.body?.tax == null || req.body.tax === '' ? 0 : Number(req.body.tax);
+	if (!rawItems.length || rawItems.length > 100) return res.status(400).json({ error: 'Add between 1 and 100 sale items.' });
+	if (!allowedMethods.has(paymentMethod)) return res.status(400).json({ error: 'Unsupported payment method.' });
+	if (customerPhone && !customerName) return res.status(400).json({ error: 'Customer name is required when a phone number is provided.' });
+	if (customerEmail && !/^\S+@\S+\.\S+$/.test(customerEmail)) return res.status(400).json({ error: 'Customer email is invalid.' });
+	const quantities = new Map();
+	for (const item of rawItems) {
+		const medicineId = typeof item?.medicineId === 'string' ? item.medicineId.trim() : '';
+		const quantity = Number(item?.quantity);
+		if (!medicineId || !Number.isInteger(quantity) || quantity <= 0 || quantity > 100000) return res.status(400).json({ error: 'Each sale item needs a medicine and a positive whole-number quantity.' });
+		quantities.set(medicineId, (quantities.get(medicineId) || 0) + quantity);
+	}
+	if ([...quantities.values()].some((quantity) => quantity > 100000)) return res.status(400).json({ error: 'A medicine quantity is too large.' });
+	try {
+		const saleId = crypto.randomUUID();
+		const invoiceNumber = `AP-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+		await prisma.$transaction(async (tx) => {
+			let customerId = null;
+			if (customerPhone) {
+				const customers = await tx.$queryRaw(Prisma.sql`
+					INSERT INTO "Customer" ("id", "name", "phone", "email", "createdAt", "updatedAt")
+					VALUES (${crypto.randomUUID()}, ${customerName}, ${customerPhone}, ${customerEmail || null}, NOW(), NOW())
+					ON CONFLICT ("phone") DO UPDATE SET "name" = EXCLUDED."name", "email" = COALESCE(EXCLUDED."email", "Customer"."email"), "updatedAt" = NOW()
+					RETURNING "id"
+				`);
+				customerId = customers[0]?.id || null;
+			} else if (customerName || customerEmail) {
+				const customers = await tx.$queryRaw(Prisma.sql`
+					INSERT INTO "Customer" ("id", "name", "phone", "email", "createdAt", "updatedAt")
+					VALUES (${crypto.randomUUID()}, ${customerName || 'Customer'}, NULL, ${customerEmail || null}, NOW(), NOW())
+					RETURNING "id"
+				`);
+				customerId = customers[0]?.id || null;
+			}
+			const prepared = [];
+			for (const [medicineId, quantity] of quantities) {
+				const rows = await tx.$queryRaw(Prisma.sql`
+					SELECT "id", "brandName", "strength", "dosageForm", "availableQty", "piece_price", "isActive"
+					FROM "Medicine" WHERE "id" = ${medicineId} FOR UPDATE
+				`);
+				if (!rows.length) throw Object.assign(new Error('One selected medicine no longer exists.'), { statusCode: 400 });
+				const medicine = rows[0];
+				if (medicine.isActive === false) throw Object.assign(new Error(`${medicine.brandName} is inactive and cannot be sold.`), { statusCode: 400 });
+				const unitPrice = Number(medicine.piece_price ?? 0);
+				if (!Number.isFinite(unitPrice) || unitPrice <= 0) throw Object.assign(new Error(`Set a valid selling price for ${medicine.brandName} before selling it.`), { statusCode: 400 });
+				await seedLegacyStockBatchIfNeeded(tx, medicineId);
+				await recomputeMedicineQty(tx, medicineId);
+				prepared.push({ medicine, medicineId, quantity, unitPrice });
+			}
+			const totals = calculateSaleTotals(prepared, discount, tax);
+			await tx.$executeRaw(Prisma.sql`
+				INSERT INTO "Sale" ("id", "invoiceNumber", "customerId", "customerName", "customerPhone", "subtotal", "discount", "tax", "total", "paymentMethod", "status", "soldBy", "createdAt")
+				VALUES (${saleId}, ${invoiceNumber}, ${customerId}, ${customerName || 'Walk-in customer'}, ${customerPhone || null}, ${totals.subtotal}, ${totals.discount}, ${totals.tax}, ${totals.total}, ${paymentMethod}, 'COMPLETED', ${req.adminId || 'admin'}, NOW())
+			`);
+			for (const entry of prepared) {
+				const beforeRows = await tx.$queryRaw(Prisma.sql`SELECT "availableQty" FROM "Medicine" WHERE "id" = ${entry.medicineId}`);
+				let runningStock = Number(beforeRows[0]?.availableQty || 0);
+				const allocations = await consumeStockFefo(tx, entry.medicineId, entry.quantity);
+				for (const allocation of allocations) {
+					const batch = allocation.batch;
+					const nextStock = runningStock - allocation.quantity;
+					const batchExpiry = batch.expiryDate instanceof Date ? expiryDateToStorageString(batch.expiryDate) : null;
+					const lineTotal = Number((allocation.quantity * entry.unitPrice).toFixed(2));
+					await tx.$executeRaw(Prisma.sql`
+						INSERT INTO "SaleItem" ("id", "saleId", "medicineId", "batchId", "medicineName", "strength", "dosageForm", "batchNumber", "expiryDate", "quantity", "unitPrice", "lineTotal")
+						VALUES (${crypto.randomUUID()}, ${saleId}, ${entry.medicineId}, ${batch.id}, ${entry.medicine.brandName}, ${entry.medicine.strength || null}, ${entry.medicine.dosageForm || null}, ${batch.batchNumber || null}, ${batchExpiry}, ${allocation.quantity}, ${entry.unitPrice}, ${lineTotal})
+					`);
+					await writeStockTransaction(tx, {
+						medicineId: entry.medicineId, batchId: batch.id, transactionType: 'SALE',
+						quantity: allocation.quantity, previousStock: runningStock, newStock: nextStock,
+						batchNumber: batch.batchNumber || null, expiryDate: batch.expiryDate || null,
+						reason: `POS sale ${invoiceNumber}`, createdBy: req.adminId || 'admin',
+					});
+					runningStock = nextStock;
+				}
+				await recomputeMedicineQty(tx, entry.medicineId);
+			}
+		}, { maxWait: 10000, timeout: 30000 });
+		res.status(201).json(await getSaleDetails(saleId));
+	} catch (error) {
+		if (error.statusCode === 400) return res.status(400).json({ error: error.message });
+		next(error);
+	}
+});
+
+app.get('/api/admin/customers', requireAdmin, requireSalesSchema, async (req, res, next) => {
+	try {
+		const { limit, offset, page } = parseLimitOffset(req.query, 25, 100);
+		const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+		const pattern = `%${escapeIlikePattern(search)}%`;
+		const rows = await prisma.$queryRaw(Prisma.sql`
+			SELECT c."id", c."name", c."phone", c."email", c."createdAt",
+				COUNT(s."id")::int AS "saleCount", COALESCE(SUM(s."total"), 0)::double precision AS "totalSpent",
+				MAX(s."createdAt") AS "lastPurchaseAt"
+			FROM "Customer" c LEFT JOIN "Sale" s ON s."customerId" = c."id" AND s."status" = 'COMPLETED'
+			WHERE (${search} = '' OR c."name" ILIKE ${pattern} OR COALESCE(c."phone", '') ILIKE ${pattern} OR COALESCE(c."email", '') ILIKE ${pattern})
+			GROUP BY c."id" ORDER BY MAX(s."createdAt") DESC NULLS LAST, c."createdAt" DESC
+			LIMIT ${limit} OFFSET ${offset}
+		`);
+		const counts = await prisma.$queryRaw(Prisma.sql`
+			SELECT COUNT(*)::int AS "total" FROM "Customer" c
+			WHERE (${search} = '' OR c."name" ILIKE ${pattern} OR COALESCE(c."phone", '') ILIKE ${pattern} OR COALESCE(c."email", '') ILIKE ${pattern})
+		`);
+		const total = Number(counts[0]?.total || 0);
+		res.json(serializeDatabaseValue({ items: rows, pagination: { page, limit, offset, total, totalPages: Math.max(1, Math.ceil(total / limit)) } }));
+	} catch (error) { next(error); }
+});
+
+app.get('/api/admin/sales', requireAdmin, requireSalesSchema, async (req, res, next) => {
+	try {
+		const { limit, offset, page } = parseLimitOffset(req.query, 25, 100);
+		const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+		const pattern = `%${escapeIlikePattern(search)}%`;
+		const rows = await prisma.$queryRaw(Prisma.sql`
+			SELECT s."id", s."invoiceNumber", s."customerName", s."customerPhone", s."subtotal", s."discount", s."tax", s."total", s."paymentMethod", s."status", s."soldBy", s."createdAt"
+			FROM "Sale" s
+			WHERE (${search} = '' OR s."invoiceNumber" ILIKE ${pattern} OR s."customerName" ILIKE ${pattern} OR COALESCE(s."customerPhone", '') ILIKE ${pattern})
+			ORDER BY s."createdAt" DESC LIMIT ${limit} OFFSET ${offset}
+		`);
+		const counts = await prisma.$queryRaw(Prisma.sql`SELECT COUNT(*)::int AS "total" FROM "Sale" s WHERE (${search} = '' OR s."invoiceNumber" ILIKE ${pattern} OR s."customerName" ILIKE ${pattern} OR COALESCE(s."customerPhone", '') ILIKE ${pattern})`);
+		const total = Number(counts[0]?.total || 0);
+		res.json(serializeDatabaseValue({ items: rows, pagination: { page, limit, offset, total, totalPages: Math.max(1, Math.ceil(total / limit)) } }));
+	} catch (error) { next(error); }
+});
+
+app.get('/api/admin/sales/:id', requireAdmin, requireSalesSchema, async (req, res, next) => {
+	try {
+		const sale = await getSaleDetails(req.params.id);
+		if (!sale) return res.status(404).json({ error: 'Sale not found.' });
+		res.json(sale);
+	} catch (error) { next(error); }
 });
 
 const escapeCsvCell = (value) => {

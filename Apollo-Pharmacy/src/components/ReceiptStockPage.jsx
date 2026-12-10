@@ -7,7 +7,7 @@ import {
   retryStockReceipt,
   uploadStockReceipt,
 } from '../api'
-import { DOSAGE_FORMS } from './MedicineFormModal'
+import { DOSAGE_FORMS } from '../constants/dosageForms'
 
 const TOKEN_KEY = 'apollo-admin-token'
 const MAX_FILE_SIZE = 10 * 1024 * 1024
