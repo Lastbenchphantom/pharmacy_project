@@ -600,14 +600,14 @@ const parseExpiryDate = (value) => {
 	const namedDay = trimmed.match(/^(\d{1,2})\s+([A-Za-z]{3,9})\.?\s+(\d{4})$/);
 	if (namedDay) {
 		const month = monthNameToNumber[namedDay[2].toLowerCase()];
-		if (month) {
-			const date = new Date(Date.UTC(Number(namedDay[3]), month - 1, Number(namedDay[1]), 12, 0, 0));
-			return Number.isNaN(date.getTime()) ? null : date;
+		const day = Number(namedDay[1]);
+		const year = Number(namedDay[3]);
+		if (month && isValidCalendarDate(year, month, day)) {
+			return new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
 		}
 	}
 
-	const fallback = new Date(trimmed);
-	return Number.isNaN(fallback.getTime()) ? null : fallback;
+	// Do not let the permissive Date parser silently reinterpret unknown formats.
 };
 
 const normalizeBatchNumber = (value) => {
