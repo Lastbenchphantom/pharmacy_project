@@ -283,6 +283,42 @@ const requireStockSchema = async (_req, _res, next) => {
 		next(error);
 	}
 };
+let purchasingSchemaPromise = null;
+const ensurePurchasingSchema = async () => {
+	if (!purchasingSchemaPromise) {
+		purchasingSchemaPromise = (async () => {
+			await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "Supplier" ("id" TEXT NOT NULL, "name" TEXT NOT NULL, "contactName" TEXT, "phone" TEXT, "email" TEXT, "address" TEXT, "notes" TEXT, "isActive" BOOLEAN NOT NULL DEFAULT true, "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT "Supplier_pkey" PRIMARY KEY ("id"))`);
+			await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "Supplier_name_key" ON "Supplier"("name")`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "Supplier_phone_idx" ON "Supplier"("phone")`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "Supplier_isActive_idx" ON "Supplier"("isActive")`);
+			await prisma.$executeRawUnsafe(`ALTER TABLE "StockReceipt" ADD COLUMN IF NOT EXISTS "supplierId" TEXT`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "StockReceipt_supplierId_idx" ON "StockReceipt"("supplierId")`);
+			const supplierForeignKey = await prisma.$queryRawUnsafe(`SELECT 1 FROM pg_constraint WHERE conname = 'StockReceipt_supplierId_fkey' LIMIT 1`).catch(() => []);
+			if (!supplierForeignKey.length) {
+				await prisma.$executeRawUnsafe(`ALTER TABLE "StockReceipt" ADD CONSTRAINT "StockReceipt_supplierId_fkey" FOREIGN KEY ("supplierId") REFERENCES "Supplier"("id") ON DELETE SET NULL ON UPDATE CASCADE`);
+			}
+			await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "PurchaseOrder" ("id" TEXT NOT NULL, "orderNumber" TEXT NOT NULL, "supplierId" TEXT NOT NULL, "status" TEXT NOT NULL DEFAULT 'DRAFT', "expectedDate" TIMESTAMP(3), "subtotal" DOUBLE PRECISION NOT NULL DEFAULT 0, "notes" TEXT, "createdBy" TEXT NOT NULL, "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "orderedAt" TIMESTAMP(3), "receivedAt" TIMESTAMP(3), CONSTRAINT "PurchaseOrder_pkey" PRIMARY KEY ("id"), CONSTRAINT "PurchaseOrder_supplierId_fkey" FOREIGN KEY ("supplierId") REFERENCES "Supplier"("id") ON DELETE RESTRICT ON UPDATE CASCADE)`);
+			await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "PurchaseOrder_orderNumber_key" ON "PurchaseOrder"("orderNumber")`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "PurchaseOrder_supplierId_createdAt_idx" ON "PurchaseOrder"("supplierId", "createdAt")`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "PurchaseOrder_status_createdAt_idx" ON "PurchaseOrder"("status", "createdAt")`);
+			await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "PurchaseOrderItem" ("id" TEXT NOT NULL, "purchaseOrderId" TEXT NOT NULL, "medicineId" TEXT NOT NULL, "medicineName" TEXT NOT NULL, "strength" TEXT, "dosageForm" TEXT, "orderedQty" INTEGER NOT NULL, "receivedQty" INTEGER NOT NULL DEFAULT 0, "unitCost" DOUBLE PRECISION NOT NULL, "sellingPrice" DOUBLE PRECISION, "lineTotal" DOUBLE PRECISION NOT NULL, CONSTRAINT "PurchaseOrderItem_pkey" PRIMARY KEY ("id"), CONSTRAINT "PurchaseOrderItem_purchaseOrderId_fkey" FOREIGN KEY ("purchaseOrderId") REFERENCES "PurchaseOrder"("id") ON DELETE CASCADE ON UPDATE CASCADE, CONSTRAINT "PurchaseOrderItem_medicineId_fkey" FOREIGN KEY ("medicineId") REFERENCES "Medicine"("id") ON DELETE RESTRICT ON UPDATE CASCADE)`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "PurchaseOrderItem_purchaseOrderId_idx" ON "PurchaseOrderItem"("purchaseOrderId")`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "PurchaseOrderItem_medicineId_idx" ON "PurchaseOrderItem"("medicineId")`);
+			await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "PurchaseOrderReceipt" ("id" TEXT NOT NULL, "purchaseOrderId" TEXT NOT NULL, "receivedBy" TEXT NOT NULL, "notes" TEXT, "receivedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT "PurchaseOrderReceipt_pkey" PRIMARY KEY ("id"), CONSTRAINT "PurchaseOrderReceipt_purchaseOrderId_fkey" FOREIGN KEY ("purchaseOrderId") REFERENCES "PurchaseOrder"("id") ON DELETE RESTRICT ON UPDATE CASCADE)`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "PurchaseOrderReceipt_purchaseOrderId_receivedAt_idx" ON "PurchaseOrderReceipt"("purchaseOrderId", "receivedAt")`);
+			await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "PurchaseOrderReceiptItem" ("id" TEXT NOT NULL, "receiptId" TEXT NOT NULL, "purchaseOrderItemId" TEXT NOT NULL, "batchId" TEXT, "batchNumber" TEXT, "expiryDate" TEXT NOT NULL, "quantity" INTEGER NOT NULL, "unitCost" DOUBLE PRECISION NOT NULL, CONSTRAINT "PurchaseOrderReceiptItem_pkey" PRIMARY KEY ("id"), CONSTRAINT "PurchaseOrderReceiptItem_receiptId_fkey" FOREIGN KEY ("receiptId") REFERENCES "PurchaseOrderReceipt"("id") ON DELETE CASCADE ON UPDATE CASCADE, CONSTRAINT "PurchaseOrderReceiptItem_purchaseOrderItemId_fkey" FOREIGN KEY ("purchaseOrderItemId") REFERENCES "PurchaseOrderItem"("id") ON DELETE RESTRICT ON UPDATE CASCADE)`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "PurchaseOrderReceiptItem_receiptId_idx" ON "PurchaseOrderReceiptItem"("receiptId")`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "PurchaseOrderReceiptItem_purchaseOrderItemId_idx" ON "PurchaseOrderReceiptItem"("purchaseOrderItemId")`);
+			await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "PurchaseOrderReceiptItem_batchId_idx" ON "PurchaseOrderReceiptItem"("batchId")`);
+		})().catch((error) => { purchasingSchemaPromise = null; throw error; });
+	}
+	return purchasingSchemaPromise;
+};
+const requirePurchasingSchema = async (_req, _res, next) => {
+	try { await ensureStockSchema(); await ensurePurchasingSchema(); next(); }
+	catch (error) { next(error); }
+};
+
 
 let salesSchemaPromise = null;
 const ensureSalesSchema = async () => {
@@ -964,7 +1000,7 @@ const getReceiptDetails = async (receiptId) => {
 	const receipts = await prisma.$queryRaw(Prisma.sql`
 		SELECT "id", "fileName", "mimeType", "status", "uploadedBy", "uploadedAt", "processedAt",
 			"confirmedBy", "confirmedAt", "errorMessage",
-			"supplierName", "invoiceNumber", "purchaseDate", "subtotal", "discount", "tax", "total"
+			"supplierId", "supplierName", "invoiceNumber", "purchaseDate", "subtotal", "discount", "tax", "total"
 		FROM "StockReceipt" WHERE "id" = ${receiptId}
 	`);
 	if (receipts.length === 0) return null;
@@ -1371,7 +1407,7 @@ app.get('/api/stock/receipt/:id', requireAdmin, requireStockSchema, async (req, 
 	}
 });
 
-app.post('/api/stock/receipt/confirm', requireAdmin, requireStockSchema, async (req, res, next) => {
+app.post('/api/stock/receipt/confirm', requireAdmin, requirePurchasingSchema, async (req, res, next) => {
 	const receiptId = typeof req.body?.receiptId === 'string' ? req.body.receiptId : '';
 	const reviewItems = Array.isArray(req.body?.items) ? req.body.items : null;
 	const receiptMeta = req.body?.receipt && typeof req.body.receipt === 'object' ? req.body.receipt : {};
@@ -1573,6 +1609,15 @@ app.post('/api/stock/receipt/confirm', requireAdmin, requireStockSchema, async (
 			}));
 
 			const supplierName = typeof receiptMeta.supplierName === 'string' ? receiptMeta.supplierName.trim() || null : undefined;
+			let supplierId = null;
+			if (supplierName) {
+				const suppliers = await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Supplier" WHERE LOWER("name") = LOWER(${supplierName}) LIMIT 1 FOR UPDATE`);
+				if (suppliers.length) supplierId = suppliers[0].id;
+				else {
+					supplierId = crypto.randomUUID();
+					await tx.$executeRaw(Prisma.sql`INSERT INTO "Supplier" ("id", "name", "isActive", "createdAt", "updatedAt") VALUES (${supplierId}, ${supplierName}, true, NOW(), NOW())`);
+				}
+			}
 			const invoiceNumber = typeof receiptMeta.invoiceNumber === 'string' ? receiptMeta.invoiceNumber.trim() || null : undefined;
 			const purchaseDate = typeof receiptMeta.purchaseDate === 'string' ? receiptMeta.purchaseDate.trim() || null : undefined;
 			const subtotal = receiptMeta.subtotal != null && Number.isFinite(Number(receiptMeta.subtotal)) ? Number(receiptMeta.subtotal) : undefined;
@@ -1586,6 +1631,7 @@ app.post('/api/stock/receipt/confirm', requireAdmin, requireStockSchema, async (
 					"confirmedBy" = ${req.adminId || 'admin'},
 					"confirmedAt" = NOW(),
 					"fileData" = ${Buffer.alloc(0)},
+					"supplierId" = COALESCE(${supplierId}, "supplierId"),
 					"supplierName" = COALESCE(${supplierName ?? null}, "supplierName"),
 					"invoiceNumber" = COALESCE(${invoiceNumber ?? null}, "invoiceNumber"),
 					"purchaseDate" = COALESCE(${purchaseDate ?? null}, "purchaseDate"),
