@@ -2886,6 +2886,12 @@ app.post('/api/admin/purchase-orders/:id/receive', requireAdmin, requirePurchasi
 				await recomputeMedicineQty(tx, line.medicineId);
 				const beforeRows = await tx.$queryRaw(Prisma.sql`SELECT "availableQty" FROM "Medicine" WHERE "id" = ${line.medicineId}`);
 				const previousStock = Number(beforeRows[0]?.availableQty || 0);
+				const existingBatch = await findStockBatch(tx, line.medicineId, batchNumber, expiryDate);
+				const existingExpiry = existingBatch?.expiryDate ? new Date(existingBatch.expiryDate).toISOString().slice(0, 10) : null;
+				const incomingExpiry = expiryDateToStorageString(expiryDate);
+				if (existingExpiry && existingExpiry !== incomingExpiry) {
+					throw Object.assign(new Error(`Batch ${batchNumber || '(no number)'} already exists for ${line.medicineName} with a different expiry date.`), { statusCode: 400 });
+				}
 				const batch = await addToStockBatch(tx, {
 					medicineId: line.medicineId, batchNumber, expiryDate, quantityDelta: quantity,
 					purchasePrice: Number(line.unitCost), sellingPrice: line.sellingPrice == null ? null : Number(line.sellingPrice),

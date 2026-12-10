@@ -201,6 +201,16 @@ export const getSales = (token, params = {}) => request(withQuery('/admin/sales'
 export const getSale = (token, saleId) => request(`/admin/sales/${encodeURIComponent(saleId)}`, { token })
 export const getCustomers = (token, params = {}) => request(withQuery('/admin/customers', params), { token })
 
+export const getSuppliers = (token, params = {}) => request(withQuery('/admin/suppliers', params), { token })
+export const createSupplier = (token, payload) => request('/admin/suppliers', { method: 'POST', token, body: JSON.stringify(payload) })
+export const updateSupplier = (token, supplierId, payload) => request(`/admin/suppliers/${encodeURIComponent(supplierId)}`, { method: 'PATCH', token, body: JSON.stringify(payload) })
+export const getPurchaseOrders = (token, params = {}) => request(withQuery('/admin/purchase-orders', params), { token })
+export const getPurchaseOrder = (token, orderId) => request(`/admin/purchase-orders/${encodeURIComponent(orderId)}`, { token })
+export const createPurchaseOrder = (token, payload) => request('/admin/purchase-orders', { method: 'POST', token, body: JSON.stringify(payload) })
+export const updatePurchaseOrderStatus = (token, orderId, status) => request(`/admin/purchase-orders/${encodeURIComponent(orderId)}/status`, { method: 'PATCH', token, body: JSON.stringify({ status }) })
+export const receivePurchaseOrder = (token, orderId, payload) => request(`/admin/purchase-orders/${encodeURIComponent(orderId)}/receive`, { method: 'POST', token, body: JSON.stringify(payload) })
+
+
 
 export const createMedicine = (token, payload) => request('/admin/medicines', {
   method: 'POST',

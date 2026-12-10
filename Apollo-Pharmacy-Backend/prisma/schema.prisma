@@ -29,6 +29,7 @@ model Medicine {
 	stockTransactions  StockTransaction[]
 	receiptItems       StockReceiptItem[]
 	saleItems          SaleItem[]
+	purchaseOrderItems PurchaseOrderItem[]
 
 	@@index([brandName])
 	@@index([genericName])
@@ -218,7 +219,6 @@ model Supplier {
 	updatedAt   DateTime @updatedAt
 	receipts    StockReceipt[]
 	purchaseOrders PurchaseOrder[]
-	@@index([name])
 	@@index([phone])
 	@@index([isActive])
 }

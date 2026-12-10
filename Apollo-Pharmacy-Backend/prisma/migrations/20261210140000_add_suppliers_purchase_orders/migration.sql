@@ -6,7 +6,6 @@ CREATE TABLE IF NOT EXISTS "Supplier" (
   CONSTRAINT "Supplier_pkey" PRIMARY KEY ("id")
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "Supplier_name_key" ON "Supplier"("name");
-CREATE INDEX IF NOT EXISTS "Supplier_name_idx" ON "Supplier"("name");
 CREATE INDEX IF NOT EXISTS "Supplier_phone_idx" ON "Supplier"("phone");
 CREATE INDEX IF NOT EXISTS "Supplier_isActive_idx" ON "Supplier"("isActive");
 
