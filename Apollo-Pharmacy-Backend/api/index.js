@@ -2945,6 +2945,9 @@ app.post('/api/admin/purchase-orders/:id/receive', requireAdmin, requirePurchasi
 					medicineId: line.medicineId, batchNumber, expiryDate, quantityDelta: quantity,
 					purchasePrice: Number(line.unitCost), sellingPrice: line.sellingPrice == null ? null : Number(line.sellingPrice),
 				});
+				if (line.sellingPrice != null) {
+					await tx.$executeRaw(Prisma.sql`UPDATE "Medicine" SET "piece_price" = ${Number(line.sellingPrice)}, "updatedAt" = NOW() WHERE "id" = ${line.medicineId}`);
+				}
 				const newStock = await recomputeMedicineQty(tx, line.medicineId);
 				if (newStock > 2147483647) throw Object.assign(new Error('Stock quantity is too large.'), { statusCode: 400 });
 				await writeStockTransaction(tx, {
