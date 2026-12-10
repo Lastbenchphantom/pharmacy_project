@@ -1000,7 +1000,7 @@ const getReceiptDetails = async (receiptId) => {
 	const receipts = await prisma.$queryRaw(Prisma.sql`
 		SELECT "id", "fileName", "mimeType", "status", "uploadedBy", "uploadedAt", "processedAt",
 			"confirmedBy", "confirmedAt", "errorMessage",
-			"supplierId", "supplierName", "invoiceNumber", "purchaseDate", "subtotal", "discount", "tax", "total"
+			"supplierName", "invoiceNumber", "purchaseDate", "subtotal", "discount", "tax", "total"
 		FROM "StockReceipt" WHERE "id" = ${receiptId}
 	`);
 	if (receipts.length === 0) return null;
@@ -2720,7 +2720,7 @@ app.get('/api/admin/suppliers', requireAdmin, requirePurchasingSchema, async (re
 		`);
 		const counts = await prisma.$queryRaw(Prisma.sql`
 			SELECT COUNT(*)::int AS "total" FROM "Supplier" s
-			WHERE (${search} = '' OR s."name" ILIKE ${pattern} OR COALESCE(s."phone", '') ILIKE ${pattern})
+			WHERE (${search} = '' OR s."name" ILIKE ${pattern} OR COALESCE(s."phone", '') ILIKE ${pattern} OR COALESCE(s."email", '') ILIKE ${pattern})
 			AND (${activeOnly} = false OR s."isActive" = true)
 		`);
 		const total = Number(counts[0]?.total || 0);

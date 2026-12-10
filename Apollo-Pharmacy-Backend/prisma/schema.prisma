@@ -83,6 +83,7 @@ model StockReceipt {
 	supplier       Supplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
 
 	@@index([status, uploadedAt])
+	@@index([supplierId])
 }
 
 model StockReceiptItem {

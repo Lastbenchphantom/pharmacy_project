@@ -108,8 +108,16 @@ export default function PurchasingPage() {
 
   const markOrdered = async () => {
     if (!selectedOrder) return
-    try { setSelectedOrder(await updatePurchaseOrderStatus(token, selectedOrder.id, 'ORDERED')); await refresh() }
-    catch (e) { setError(e.message) }
+    try {
+      const order = await updatePurchaseOrderStatus(token, selectedOrder.id, 'ORDERED')
+      setSelectedOrder(order)
+      setReceiveLines((order.items || []).filter((item) => item.orderedQty > item.receivedQty).map((item) => ({
+        purchaseOrderItemId: item.id, medicineName: item.medicineName,
+        remaining: item.orderedQty - item.receivedQty, quantity: item.orderedQty - item.receivedQty,
+        batchNumber: '', expiryDate: '',
+      })))
+      await refresh()
+    } catch (e) { setError(e.message) }
   }
 
   const cancelOrder = async () => {
