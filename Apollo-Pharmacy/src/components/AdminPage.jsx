@@ -13,7 +13,8 @@ import {
 import DashboardStats from './DashboardStats'
 import LowStockTable from './LowStockTable'
 import ExpiringStockTable from './ExpiringStockTable'
-import MedicineFormModal, { DOSAGE_FORMS } from './MedicineFormModal'
+import MedicineFormModal from './MedicineFormModal'
+import { DOSAGE_FORMS } from '../constants/dosageForms'
 import StockAdjustPanel from './StockAdjustPanel'
 import PushOptIn from './PushOptIn'
 

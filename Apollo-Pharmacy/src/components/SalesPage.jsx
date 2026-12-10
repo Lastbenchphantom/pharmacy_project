@@ -34,9 +34,16 @@ export default function SalesPage() {
   useEffect(() => {
     if (!token) return undefined
     let live = true
-    refresh().catch((e) => { if (live) setError(e.message) }).finally(() => { if (live) setLoading(false) })
+    Promise.all([getSales(token, { limit: 20 }), getCustomers(token, { limit: 12 })])
+      .then(([s, c]) => {
+        if (!live) return
+        setSales(s.items || [])
+        setCustomers(c.items || [])
+      })
+      .catch((e) => { if (live) setError(e.message) })
+      .finally(() => { if (live) setLoading(false) })
     return () => { live = false }
-  }, [token, refresh])
+  }, [token])
 
   const searchItems = async (e) => {
     e.preventDefault()
