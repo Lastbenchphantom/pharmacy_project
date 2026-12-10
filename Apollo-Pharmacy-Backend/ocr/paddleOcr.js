@@ -783,6 +783,13 @@ const recognizeImage = async (buffer) => {
 		crops.push(await cropRaw(buffer, region.box, size));
 	}
 	const angles = await classifyAngles(crops);
+	// A page photographed upside down usually produces a strong majority of
+	// 180-degree crop votes. Use that page-level signal to re-check minority
+	// upright votes too; a single high-confidence misclassified numeric crop can
+	// otherwise put a price in the wrong cell while the rest of the receipt is
+	// read in reverse.
+	const upsideDownVotes = angles.filter((angle) => angle === 180).length;
+	const pageIsUpsideDown = angles.length > 0 && upsideDownVotes > angles.length / 2;
 
 	// The angle classifier is advisory only. It is fed a fixed 48x192 window, so
 	// a long thin line such as "PURCHASE RECEIPT INV-..." gets squeezed several
@@ -796,7 +803,7 @@ const recognizeImage = async (buffer) => {
 		const current = recognized[index];
 		// Re-check the other orientation whenever the classifier asked for a
 		// flip, or when the chosen reading is too weak to trust on its own.
-		if (!claimedFlip && current.text && current.confidence >= FLIP_VERIFY_CONFIDENCE) continue;
+		if (!claimedFlip && !pageIsUpsideDown && current.text && current.confidence >= FLIP_VERIFY_CONFIDENCE) continue;
 
 		const flipped = await decodeReceiptImage(await renderRaw(crops[index], { rotate: 180 }));
 		const [alternative] = await recognizeCrops([flipped]);
