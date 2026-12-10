@@ -80,7 +80,7 @@ const ensureInventoryRedesignColumns = async () => {
 				FROM information_schema.columns
 				WHERE table_schema = 'public'
 					AND (
-						(table_name = 'Medicine' AND column_name IN ('dosageForm', 'isActive', 'description'))
+						(table_name = 'Medicine' AND column_name IN ('dosageForm', 'isActive', 'description', 'barcode'))
 						OR (table_name = 'StockBatch' AND column_name IN ('purchasePrice', 'sellingPrice'))
 						OR (table_name = 'StockReceipt' AND column_name IN ('supplierName', 'total'))
 						OR (table_name = 'StockReceiptItem' AND column_name IN ('manufacturer', 'medicineName'))
@@ -95,7 +95,7 @@ const ensureInventoryRedesignColumns = async () => {
 				&& row.is_nullable === 'YES'
 			));
 			const required = [
-				'Medicine.dosageForm', 'Medicine.isActive', 'Medicine.description',
+				'Medicine.dosageForm', 'Medicine.isActive', 'Medicine.description', 'Medicine.barcode',
 				'StockBatch.purchasePrice', 'StockBatch.sellingPrice',
 				'StockReceipt.supplierName', 'StockReceipt.total',
 				'StockReceiptItem.manufacturer', 'StockReceiptItem.medicineName',
@@ -108,6 +108,8 @@ const ensureInventoryRedesignColumns = async () => {
 
 		await prisma.$executeRawUnsafe(`ALTER TABLE "Medicine" ADD COLUMN IF NOT EXISTS "dosageForm" TEXT NOT NULL DEFAULT 'Other'`).catch(() => {});
 		await prisma.$executeRawUnsafe(`ALTER TABLE "Medicine" ADD COLUMN IF NOT EXISTS "description" TEXT`).catch(() => {});
+		await prisma.$executeRawUnsafe(`ALTER TABLE "Medicine" ADD COLUMN IF NOT EXISTS "barcode" TEXT`).catch(() => {});
+		await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "Medicine_barcode_key" ON "Medicine"("barcode")`).catch(() => {});
 		await prisma.$executeRawUnsafe(`ALTER TABLE "Medicine" ADD COLUMN IF NOT EXISTS "isActive" BOOLEAN NOT NULL DEFAULT true`).catch(() => {});
 		await prisma.$executeRawUnsafe(`ALTER TABLE "StockBatch" ADD COLUMN IF NOT EXISTS "purchasePrice" DOUBLE PRECISION`).catch(() => {});
 		await prisma.$executeRawUnsafe(`ALTER TABLE "StockBatch" ADD COLUMN IF NOT EXISTS "sellingPrice" DOUBLE PRECISION`).catch(() => {});
@@ -430,7 +432,7 @@ const parseLimitOffset = (query, defaultLimit = 50, maxLimit = 100) => {
 };
 
 const MEDICINE_LIST_SELECT = Prisma.sql`
-	"id", "brandName", "genericName", "manufacturer", "strength", "dosageForm", "description",
+	"id", "brandName", "genericName", "manufacturer", "strength", "dosageForm", "description", "barcode",
 	"availableQty", "piece_price", "box_price", "isActive", "createdAt", "updatedAt"
 `;
 
@@ -439,6 +441,7 @@ const mapMedicineRow = (medicine, { includePurchaseCost = false } = {}) => {
 	const mapped = {
 		id: medicine.id,
 		brandName: medicine.brandName,
+		barcode: medicine.barcode || null,
 		name: medicine.brandName,
 		genericName: medicine.genericName,
 		manufacturer: medicine.manufacturer,
@@ -1094,7 +1097,8 @@ app.get('/api/medicines', async (req, res, next) => {
 			total = medicines.length;
 		} else if (searchPattern) {
 			const whereSql = Prisma.sql`
-				("brandName" ILIKE ${searchPattern} ESCAPE '\\'
+				("barcode" = ${search}
+				OR "brandName" ILIKE ${searchPattern} ESCAPE '\\'
 				OR "genericName" ILIKE ${searchPattern} ESCAPE '\\'
 				OR "manufacturer" ILIKE ${searchPattern} ESCAPE '\\'
 				OR "strength" ILIKE ${searchPattern} ESCAPE '\\')
@@ -1111,6 +1115,7 @@ app.get('/api/medicines', async (req, res, next) => {
 				WHERE ${whereSql}
 				ORDER BY
 					CASE
+						WHEN "barcode" = ${search} THEN -1
 						WHEN "brandName" ILIKE ${`${escapeIlikePattern(search)}%`} ESCAPE '\\' THEN 0
 						WHEN "brandName" ILIKE ${searchPattern} ESCAPE '\\' THEN 1
 						WHEN "genericName" ILIKE ${searchPattern} ESCAPE '\\' THEN 2
@@ -2165,6 +2170,7 @@ app.post('/api/admin/medicines', requireAdmin, requireStockSchema, async (req, r
 	const strength = typeof req.body?.strength === 'string' ? req.body.strength.trim() : '';
 	const dosageForm = normalizeDosageForm(req.body?.dosageForm || req.body?.type || req.body?.category) || 'Other';
 	const description = typeof req.body?.description === 'string' ? req.body.description.trim() || null : null;
+	const barcode = typeof req.body?.barcode === 'string' ? req.body.barcode.trim().slice(0, 80) || null : null;
 	const singlePiecePrice = req.body?.singlePiecePrice === undefined
 		? (req.body?.sellingPrice === undefined ? 0 : Number(req.body.sellingPrice))
 		: Number(req.body.singlePiecePrice);
@@ -2220,13 +2226,17 @@ app.post('/api/admin/medicines', requireAdmin, requireStockSchema, async (req, r
 
 		const medicine = await prisma.$transaction(async (tx) => {
 			const id = crypto.randomUUID();
+			if (barcode) {
+				const duplicate = await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Medicine" WHERE "barcode" = ${barcode} LIMIT 1`);
+				if (duplicate.length) throw Object.assign(new Error('This barcode is already assigned to another medicine.'), { statusCode: 409 });
+			}
 			const rows = await tx.$queryRaw(Prisma.sql`
 				INSERT INTO "Medicine" (
-					"id", "brandName", "genericName", "manufacturer", "strength", "dosageForm", "description",
+					"id", "brandName", "genericName", "manufacturer", "strength", "dosageForm", "description", "barcode",
 					"availableQty", "piece_price", "box_price", "isActive", "createdAt", "updatedAt"
 				) VALUES (
 					${id}, ${brandName}, ${genericName || ''}, ${manufacturer || ''}, ${strength || ''}, ${dosageForm},
-					${description}, 0, ${singlePiecePrice}, ${fullBoxPrice}, true, NOW(), NOW()
+					${description}, ${barcode}, 0, ${singlePiecePrice}, ${fullBoxPrice}, true, NOW(), NOW()
 				)
 				RETURNING *
 			`);
@@ -2262,6 +2272,7 @@ app.post('/api/admin/medicines', requireAdmin, requireStockSchema, async (req, r
 		res.status(201).json(serializeDatabaseValue(mapMedicineRow(medicine)));
 	} catch (error) {
 		if (error.statusCode === 400) return res.status(400).json({ error: error.message });
+		if (error.statusCode === 409 || error.code === '23505') return res.status(409).json({ error: error.message || 'This barcode is already assigned to another medicine.' });
 		next(error);
 	}
 });
@@ -2297,6 +2308,7 @@ app.patch('/api/admin/medicines/:id', requireAdmin, requireStockSchema, async (r
 		const description = typeof req.body?.description === 'string'
 			? (req.body.description.trim() || null)
 			: current.description;
+		const barcode = typeof req.body?.barcode === 'string' ? req.body.barcode.trim().slice(0, 80) || null : current.barcode || null;
 		const isActive = typeof req.body?.isActive === 'boolean' ? req.body.isActive : current.isActive !== false;
 		const singlePiecePrice = req.body?.singlePiecePrice !== undefined
 			? Number(req.body.singlePiecePrice)
@@ -2311,10 +2323,14 @@ app.patch('/api/admin/medicines/:id', requireAdmin, requireStockSchema, async (r
 		if (!Number.isFinite(singlePiecePrice) || singlePiecePrice < 0 || !Number.isFinite(fullBoxPrice) || fullBoxPrice < 0) {
 			return res.status(400).json({ error: 'Prices must be non-negative numbers' });
 		}
+		if (barcode) {
+			const duplicate = await prisma.$queryRaw(Prisma.sql`SELECT "id" FROM "Medicine" WHERE "barcode" = ${barcode} AND "id" <> ${String(req.params.id)} LIMIT 1`);
+			if (duplicate.length) return res.status(409).json({ error: 'This barcode is already assigned to another medicine.' });
+		}
 		const rows = await prisma.$queryRaw(Prisma.sql`
 			UPDATE "Medicine"
 			SET "brandName" = ${brandName}, "genericName" = ${genericName || ''}, "manufacturer" = ${manufacturer || ''},
-				"strength" = ${strength || ''}, "dosageForm" = ${dosageForm}, "description" = ${description},
+				"strength" = ${strength || ''}, "dosageForm" = ${dosageForm}, "description" = ${description}, "barcode" = ${barcode},
 				"isActive" = ${isActive}, "piece_price" = ${singlePiecePrice}, "box_price" = ${fullBoxPrice}, "updatedAt" = NOW()
 			WHERE "id" = ${String(req.params.id)} RETURNING *
 		`);

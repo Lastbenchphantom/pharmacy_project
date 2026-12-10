@@ -13,6 +13,7 @@ datasource db {
 model Medicine {
 	id            String   @id @default(cuid())
 	brandName     String
+	barcode       String?  @unique
 	genericName   String   @default("")
 	manufacturer  String   @default("")
 	strength      String   @default("")
